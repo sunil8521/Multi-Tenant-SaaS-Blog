@@ -1,6 +1,6 @@
 # Multi-Tenant SaaS Blogging Platform
 
-A scalable, multi-tenant content management system engineered with the MERN stack and AWS cloud services. This application allows distinct organizations (tenants) to manage their own blog content with strict data isolation.
+A scalable, multi-tenant content management system engineered with the PERN stack and AWS cloud services. This application allows distinct organizations (tenants) to manage their own blog content with strict data isolation.
 
 ## 🚀 Tech Stack
 
