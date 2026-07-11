@@ -1,14 +1,5 @@
-import { SQSClient, SendMessageCommand } from "@aws-sdk/client-sqs";
-
-const sqs = new SQSClient({
-  region: process.env.AWS_REGION!,
-  credentials: {
-    accessKeyId: process.env.AWS_ACCESS_KEY!,
-    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY!,
-  },
-});
-
-const queueUrl = process.env.SQS_QUEUE_URL!;
+import { Queue } from "bullmq";
+import { createRedisConnection } from "../../redis.js";
 
 export interface EmailJob {
   to: string;
@@ -16,36 +7,31 @@ export interface EmailJob {
   html: string;
 }
 
+const emailQueue = new Queue("email-queue", {
+  connection: createRedisConnection(),
+  defaultJobOptions: {
+    attempts: 3,
+    backoff: {
+      type: "exponential",
+      delay: 2000,
+    },
+    removeOnComplete: { count: 100 }, // keep last 100 completed jobs
+    removeOnFail: { count: 50 },
+  },
+});
+
 export const sendEmailJob = async (data: EmailJob) => {
   try {
-    const messageBody = JSON.stringify({
+    const job = await emailQueue.add("send-email", {
       to: data.to,
       subject: data.subject,
       html: data.html,
       timestamp: new Date().toISOString(),
     });
-
-    const command = new SendMessageCommand({
-      QueueUrl: queueUrl,
-      MessageBody: messageBody,
-      MessageAttributes: {
-        MessageType: { DataType: "String", StringValue: "email" },
-        Priority: { DataType: "String", StringValue: "normal" },
-      },
-    });
-
-    const result = await sqs.send(command);
-    console.log(`📨 Queued email to ${data.to} (Message ID: ${result.MessageId})`);
-    return result;
+    console.log(`📨 Queued email to ${data.to} (Job ID: ${job.id})`);
+    return job;
   } catch (error) {
     console.error("❌ Failed to queue email:", error);
     throw error;
   }
 };
-
-
-
-
-
-
-

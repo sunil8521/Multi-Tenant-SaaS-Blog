@@ -211,12 +211,12 @@ export default function TeamSignupForm({ className }: { className?: string }) {
                       className="pl-20 pr-32"
                     />
                     <div className="pointer-events-none absolute inset-y-0 right-3 hidden items-center text-sm text-muted-foreground sm:flex">
-                      .sunilspace.me
+                      .sunilspace.in
                     </div>
                   </div>
                   <p className="text-xs text-muted-foreground sm:hidden">
                     Your team URL will be https://
-                    {watch("subdomain") || "<your-team>"}.sunilspace.me
+                    {watch("subdomain") || "<your-team>"}.sunilspace.in
                   </p>
                   <FieldError message={errors.subdomain?.message} />
                 </div>

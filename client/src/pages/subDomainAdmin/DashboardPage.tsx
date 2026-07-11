@@ -8,6 +8,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { FileText, Users, Eye, TrendingUp, Plus, MoreHorizontal, Edit, ExternalLink, Clock } from "lucide-react"
 import {Link} from "react-router-dom"
+import { useGetDashboardStatsQuery, useGetAllTeamUsersQuery } from "@/state/api/teamApi"
+import { useGetMyPostQuery } from "@/state/api/postApi"
 
 // Mock data
 const teamStats = {
@@ -76,7 +78,20 @@ const teamMembers = [
 
 
 export default function DashboardPage() {
-  const [isLoading, setIsLoading] = useState(false)
+  const { data: statsData, isLoading: isLoadingStats } = useGetDashboardStatsQuery();
+  const { data: usersData, isLoading: isLoadingUsers } = useGetAllTeamUsersQuery();
+  const { data: postsData, isLoading: isLoadingPosts } = useGetMyPostQuery();
+
+  const isLoading = isLoadingStats || isLoadingUsers || isLoadingPosts;
+
+  const teamStats = statsData?.stats || {
+    totalPosts: 0,
+    totalUsers: 0,
+    totalDrafts: 0,
+  };
+
+  const recentPosts = postsData?.posts || [];
+  const teamMembers = usersData?.users || [];
 
   const formatDate = (dateString: string) => {
     const date = new Date(dateString)
@@ -162,13 +177,15 @@ export default function DashboardPage() {
 
           <Card>
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Recent Views</CardTitle>
-              <Eye className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">{teamStats.recentViews.toLocaleString()}</div>
-              <p className="text-xs text-muted-foreground">+12% from last week</p>
-            </CardContent>
+              <CardTitle className="text-sm font-medium">Total Drafts</CardTitle>
+            <Eye className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            {isLoadingStats ? (
+              <Skeleton className="h-8 w-20" />
+            ) : (
+              <div className="text-2xl font-bold">{teamStats.totalDrafts.toLocaleString()}</div>
+            )}</CardContent>
           </Card>
 
           {/* <Card>
@@ -228,17 +245,19 @@ export default function DashboardPage() {
                           </TableRow>
                         </TableHeader>
                         <TableBody>
-                          {recentPosts.map((post) => (
+                          {recentPosts.map((post: any) => (
                             <TableRow key={post.id}>
                               <TableCell>
                                 <div className="space-y-1">
                                   <div className="font-medium text-balance">{post.title}</div>
                                   <div className="flex items-center text-xs text-muted-foreground">
-                                    <Eye className="h-3 w-3 mr-1" />
-                                    {post.views} views
-                                    <span className="mx-2">•</span>
-                                    <Clock className="h-3 w-3 mr-1" />
-                                    {post.readTime}
+                                    <div className="text-sm text-muted-foreground">
+                                      {post._count?.likes} likes
+                                    </div>
+                                    <div className="flex items-center text-sm text-muted-foreground">
+                                      <Clock className="mr-1 h-3 w-3" />
+                                      {formatDate(post.updatedAt)}
+                                    </div>
                                   </div>
                                 </div>
                               </TableCell>
@@ -246,22 +265,26 @@ export default function DashboardPage() {
                                 <div className="flex items-center space-x-2">
                                   <Avatar className="h-6 w-6">
                                     <AvatarImage
-                                      src={post.author.avatar || "/placeholder.svg"}
-                                      alt={post.author.name}
+                                      src={post.author?.image || "/placeholder.svg"}
+                                      alt={post.author?.fullName}
                                     />
                                     <AvatarFallback>
-                                      {post.author.name
-                                        .split(" ")
-                                        .map((n) => n[0])
+                                      {post.author?.fullName
+                                        ?.split(" ")
+                                        .map((n: string) => n[0])
                                         .join("")}
                                     </AvatarFallback>
                                   </Avatar>
-                                  <span className="text-sm">{post.author.name}</span>
+                                  <span className="text-sm">{post.author?.fullName}</span>
                                 </div>
                               </TableCell>
-                              <TableCell>{getStatusBadge(post.status)}</TableCell>
+                              <TableCell>
+                                <Badge variant="outline">
+                                  Published
+                                </Badge>
+                              </TableCell>
                               <TableCell className="text-sm text-muted-foreground">
-                                {formatDate(post.lastEdited)}
+                                {formatDate(post.updatedAt)}
                               </TableCell>
                               <TableCell className="text-right">
                                 <DropdownMenu>
@@ -294,12 +317,15 @@ export default function DashboardPage() {
 
                     {/* Mobile Cards */}
                     <div className="md:hidden space-y-4">
-                      {recentPosts.map((post) => (
+                      {recentPosts.map((post: any) => (
                         <Card key={post.id}>
                           <CardContent className="pt-4">
                             <div className="space-y-3">
                               <div className="flex items-start justify-between">
-                                <h3 className="font-medium text-balance leading-tight">{post.title}</h3>
+                                <div className="flex items-center gap-2">
+                                  <FileText className="h-4 w-4 text-muted-foreground" />
+                                  <div className="font-medium truncate">{post.title}</div>
+                                </div>
                                 <DropdownMenu>
                                   <DropdownMenuTrigger asChild>
                                     <Button variant="ghost" size="sm">
@@ -327,30 +353,30 @@ export default function DashboardPage() {
                                 <div className="flex items-center space-x-2">
                                   <Avatar className="h-6 w-6">
                                     <AvatarImage
-                                      src={post.author.avatar || "/placeholder.svg"}
-                                      alt={post.author.name}
+                                      src={post.author?.image || "/placeholder.svg"}
+                                      alt={post.author?.fullName}
                                     />
                                     <AvatarFallback>
-                                      {post.author.name
-                                        .split(" ")
-                                        .map((n) => n[0])
+                                      {post.author?.fullName
+                                        ?.split(" ")
+                                        .map((n: string) => n[0])
                                         .join("")}
                                     </AvatarFallback>
                                   </Avatar>
-                                  <span className="text-sm text-muted-foreground">{post.author.name}</span>
+                                  <span className="text-sm text-muted-foreground">{post.author?.fullName}</span>
                                 </div>
-                                {getStatusBadge(post.status)}
+                                <div className="flex items-center justify-between text-sm mt-3">
+                                  <Badge variant="outline">
+                                    Published
+                                  </Badge>
+                                  <div className="flex items-center text-muted-foreground">
+                                    {post._count?.likes} likes
+                                  </div>
+                                </div>
                               </div>
 
                               <div className="flex items-center justify-between text-xs text-muted-foreground">
-                                <div className="flex items-center">
-                                  <Eye className="h-3 w-3 mr-1" />
-                                  {post.views} views
-                                  <span className="mx-2">•</span>
-                                  <Clock className="h-3 w-3 mr-1" />
-                                  {post.readTime}
-                                </div>
-                                <span>{formatDate(post.lastEdited)}</span>
+                                <span>{formatDate(post.updatedAt)}</span>
                               </div>
                             </div>
                           </CardContent>
@@ -411,19 +437,19 @@ export default function DashboardPage() {
               </CardHeader>
               <CardContent>
                 <div className="space-y-3">
-                  {teamMembers.map((member, index) => (
+                  {teamMembers.map((member: any, index: number) => (
                     <div key={index} className="flex items-center space-x-3">
                       <Avatar className="h-8 w-8">
-                        <AvatarImage src={member.avatar || "/placeholder.svg"} alt={member.name} />
+                        <AvatarImage src={member.image || "/placeholder.svg"} alt={member.fullName} />
                         <AvatarFallback>
-                          {member.name
-                            .split(" ")
-                            .map((n) => n[0])
+                          {member.fullName
+                            ?.split(" ")
+                            .map((n: string) => n[0])
                             .join("")}
                         </AvatarFallback>
                       </Avatar>
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium truncate">{member.name}</p>
+                        <p className="text-sm font-medium truncate">{member.fullName}</p>
                         <p className="text-xs text-muted-foreground">{member.role}</p>
                       </div>
                     </div>

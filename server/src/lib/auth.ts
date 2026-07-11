@@ -64,23 +64,26 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
   },
+  socialProviders: {
+    google: {
+      clientId: process.env.GOOGLE_CLIENT_ID!,
+      clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
+    },
+  },
   trustedOrigins:
     process.env.NODE_ENV === "PRODUCTION"
       ? [
-          "https://sunilspace.me", // For multi-tenant subdomains
-          "https://*.sunilspace.me", // Production subdomains
+          `https://${process.env.CLIENT_DOMAIN}`,
+          `https://*.${process.env.CLIENT_DOMAIN}`,
         ]
       : [
-          "http://*.blogapp.tech:5173", // Development subdomains with port
-          "http://blogapp.tech:5173", // Development subdomains with port
+          `http://*.${process.env.CLIENT_DOMAIN}:5173`,
+          `http://${process.env.CLIENT_DOMAIN}:5173`,
         ],
   advanced: {
     crossSubDomainCookies: {
       enabled: true,
-      domain:
-        process.env.NODE_ENV === "PRODUCTION"
-          ? ".sunilspace.me"
-          : ".blogapp.tech",
+      domain: `.${process.env.CLIENT_DOMAIN}`,
     },
   },
   database: prismaAdapter(prisma, {

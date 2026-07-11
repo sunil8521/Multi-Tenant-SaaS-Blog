@@ -1,0 +1,46 @@
+# Render Blueprint — https://render.com/docs/blueprint-spec
+# This defines the backend Web Service that builds from the Dockerfile.
+
+services:
+  - type: web
+    name: saas-blog-api
+    runtime: docker
+    region: singapore   # closest to ap-southeast-2 (Supabase)
+    dockerfilePath: ./server/Dockerfile
+    dockerContext: ./server
+    plan: free          # change to 'starter' for production
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      - key: NODE_ENV
+        value: PRODUCTION
+      - key: BETTER_AUTH_SECRET
+        sync: false
+      - key: BETTER_AUTH_URL
+        sync: false
+      - key: EMAIL_PASSWORD
+        sync: false
+      - key: EMAIL_USER
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: CLOUDINARY_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: CLIENT_DOMAIN
+        sync: false
+      - key: CLIENT_PROTOCOL
+        value: https
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false

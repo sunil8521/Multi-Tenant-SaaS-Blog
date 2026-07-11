@@ -65,64 +65,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useSendInviteMutation } from "../../state/api/userApi";
-// Mock data
-const teamMembers = [
-  {
-    id: 1,
-    name: "Sarah Chen",
-    email: "sarah@acmecorp.com",
-    avatar: "/sarah-chen-avatar.jpg",
-    role: "admin" as const,
-    joinedAt: "2023-12-01T00:00:00Z",
-    lastActive: "2024-01-15T10:30:00Z",
-    postsCount: 12,
-    status: "active" as const,
-  },
-  {
-    id: 2,
-    name: "Marcus Johnson",
-    email: "marcus@acmecorp.com",
-    avatar: "/marcus-johnson-avatar.jpg",
-    role: "author" as const,
-    joinedAt: "2023-12-15T00:00:00Z",
-    lastActive: "2024-01-14T16:45:00Z",
-    postsCount: 8,
-    status: "active" as const,
-  },
-  {
-    id: 3,
-    name: "Emily Rodriguez",
-    email: "emily@acmecorp.com",
-    avatar: "/emily-rodriguez-avatar.jpg",
-    role: "editor" as const,
-    joinedAt: "2024-01-05T00:00:00Z",
-    lastActive: "2024-01-13T09:15:00Z",
-    postsCount: 5,
-    status: "active" as const,
-  },
-  {
-    id: 4,
-    name: "John Doe",
-    email: "john@acmecorp.com",
-    avatar: "/diverse-user-avatars.png",
-    role: "reader" as const,
-    joinedAt: "2024-01-10T00:00:00Z",
-    lastActive: "2024-01-12T14:20:00Z",
-    postsCount: 0,
-    status: "active" as const,
-  },
-  {
-    id: 5,
-    name: "Alex Smith",
-    email: "alex@acmecorp.com",
-    avatar: null,
-    role: "author" as const,
-    joinedAt: "2024-01-08T00:00:00Z",
-    lastActive: "2024-01-10T11:30:00Z",
-    postsCount: 3,
-    status: "invited" as const,
-  },
-];
+import { useGetAllTeamUsersQuery, useRemoveTeamUserMutation, useChangeTeamMemberRoleMutation } from "../../state/api/teamApi";
+import { useAppSelector } from "../../state/hook";
 
 const pendingInvitations = [
   {
@@ -144,7 +88,13 @@ const pendingInvitations = [
 ];
 
 export default function TeamPage() {
-  const [members, setMembers] = useState(teamMembers);
+  const { data: usersData, isLoading: isLoadingUsers } = useGetAllTeamUsersQuery();
+  const [removeTeamUser] = useRemoveTeamUserMutation();
+  const [changeTeamMemberRole] = useChangeTeamMemberRoleMutation();
+  const currentUser = useAppSelector(state => state.auth.user);
+
+  const teamMembers = usersData?.users || [];
+
   const [invitations, setInvitations] = useState(pendingInvitations);
   const [searchQuery, setSearchQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState("all");
@@ -212,18 +162,22 @@ export default function TeamPage() {
     );
   };
 
-  const handleRoleChange = (memberId: number, newRole: string) => {
-    setMembers((prev) =>
-      prev.map((member) =>
-        member.id === memberId ? { ...member, role: newRole as any } : member
-      )
-    );
-    toast.success("Role updated successfully");
+  const handleRoleChange = async (memberId: string, newRole: string) => {
+    try {
+      await changeTeamMemberRole({ userId: memberId, role: newRole }).unwrap();
+      toast.success("Role updated successfully");
+    } catch (error) {
+      toast.error("Failed to update role");
+    }
   };
 
-  const handleRemoveMember = (memberId: number) => {
-    setMembers((prev) => prev.filter((member) => member.id !== memberId));
-    toast.success("Member removed from team");
+  const handleRemoveMember = async (memberId: string) => {
+    try {
+      await removeTeamUser(memberId).unwrap();
+      toast.success("Member removed from team");
+    } catch (error: any) {
+      toast.error(error?.data?.message || "Failed to remove member");
+    }
   };
 
   const handleSendInvites = async (e: React.FormEvent) => {
@@ -263,10 +217,10 @@ export default function TeamPage() {
   };
 
   // Filter members
-  const filteredMembers = members.filter((member) => {
+  const filteredMembers = teamMembers.filter((member: any) => {
     const matchesSearch =
-      member.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      member.email.toLowerCase().includes(searchQuery.toLowerCase());
+      member.fullName?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      member.email?.toLowerCase().includes(searchQuery.toLowerCase());
     const matchesRole = roleFilter === "all" || member.role === roleFilter;
     return matchesSearch && matchesRole;
   });
@@ -388,9 +342,9 @@ export default function TeamPage() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">
-              {members.filter((m) => m.status === "active").length}
+              {teamMembers.length}
             </div>
-            <p className="text-xs text-muted-foreground">+2 from last month</p>
+            <p className="text-xs text-muted-foreground">Active members</p>
           </CardContent>
         </Card>
 
@@ -401,7 +355,7 @@ export default function TeamPage() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">
-              {members.filter((m) => m.role === "admin").length}
+              {teamMembers.filter((m: any) => m.role === "ADMIN").length}
             </div>
             <p className="text-xs text-muted-foreground">Team administrators</p>
           </CardContent>
@@ -453,10 +407,10 @@ export default function TeamPage() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All Roles</SelectItem>
-                <SelectItem value="admin">Admin</SelectItem>
-                <SelectItem value="editor">Editor</SelectItem>
-                <SelectItem value="author">Author</SelectItem>
-                <SelectItem value="reader">Reader</SelectItem>
+                <SelectItem value="ADMIN">Admin</SelectItem>
+                <SelectItem value="EDITOR">Editor</SelectItem>
+                <SelectItem value="AUTHOR">Author</SelectItem>
+                <SelectItem value="MEMBER">Member</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -478,32 +432,28 @@ export default function TeamPage() {
                 <TableRow>
                   <TableHead>Member</TableHead>
                   <TableHead>Role</TableHead>
-                  <TableHead>Posts</TableHead>
-                  <TableHead>Joined</TableHead>
-                  <TableHead>Last Active</TableHead>
-                  <TableHead>Status</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filteredMembers.map((member) => (
+                {filteredMembers.map((member: any) => (
                   <TableRow key={member.id}>
                     <TableCell>
                       <div className="flex items-center space-x-3">
                         <Avatar className="h-8 w-8">
                           <AvatarImage
-                            src={member.avatar || "/placeholder.svg"}
-                            alt={member.name}
+                            src={member.image || "/placeholder.svg"}
+                            alt={member.fullName}
                           />
                           <AvatarFallback>
-                            {member.name
-                              .split(" ")
-                              .map((n) => n[0])
+                            {member.fullName
+                              ?.split(" ")
+                              .map((n: string) => n[0])
                               .join("")}
                           </AvatarFallback>
                         </Avatar>
                         <div>
-                          <div className="font-medium">{member.name}</div>
+                          <div className="font-medium">{member.fullName}</div>
                           <div className="text-sm text-muted-foreground">
                             {member.email}
                           </div>
@@ -516,23 +466,19 @@ export default function TeamPage() {
                         onValueChange={(value) =>
                           handleRoleChange(member.id, value)
                         }
-                        disabled={member.role === "admin" && member.id === 1} // Prevent changing own admin role
+                        disabled={member.role === "ADMIN" && member.id === currentUser?.id} // Prevent changing own admin role
                       >
                         <SelectTrigger className="w-32">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="reader">Reader</SelectItem>
-                          <SelectItem value="author">Author</SelectItem>
-                          <SelectItem value="editor">Editor</SelectItem>
-                          <SelectItem value="admin">Admin</SelectItem>
+                          <SelectItem value="MEMBER">Member</SelectItem>
+                          <SelectItem value="AUTHOR">Author</SelectItem>
+                          <SelectItem value="EDITOR">Editor</SelectItem>
+                          <SelectItem value="ADMIN">Admin</SelectItem>
                         </SelectContent>
                       </Select>
                     </TableCell>
-                    <TableCell>{member.postsCount}</TableCell>
-                    <TableCell>{formatDate(member.joinedAt)}</TableCell>
-                    <TableCell>{formatTimeAgo(member.lastActive)}</TableCell>
-                    <TableCell>{getStatusBadge(member.status)}</TableCell>
                     <TableCell className="text-right">
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
@@ -545,7 +491,7 @@ export default function TeamPage() {
                             <Mail className="h-4 w-4 mr-2" />
                             Send Message
                           </DropdownMenuItem>
-                          {member.id !== 1 && ( // Don't allow removing the main admin
+                          {member.id !== currentUser?.id && ( // Don't allow removing yourself here
                             <AlertDialog>
                               <AlertDialogTrigger asChild>
                                 <DropdownMenuItem
@@ -563,7 +509,7 @@ export default function TeamPage() {
                                   </AlertDialogTitle>
                                   <AlertDialogDescription>
                                     Are you sure you want to remove{" "}
-                                    {member.name} from the team? This action
+                                    {member.fullName} from the team? This action
                                     cannot be undone.
                                   </AlertDialogDescription>
                                 </AlertDialogHeader>
@@ -592,7 +538,7 @@ export default function TeamPage() {
 
           {/* Mobile Cards */}
           <div className="md:hidden space-y-4">
-            {filteredMembers.map((member) => (
+            {filteredMembers.map((member: any) => (
               <Card key={member.id}>
                 <CardContent className="pt-4">
                   <div className="space-y-3">
@@ -600,18 +546,18 @@ export default function TeamPage() {
                       <div className="flex items-center space-x-3">
                         <Avatar className="h-10 w-10">
                           <AvatarImage
-                            src={member.avatar || "/placeholder.svg"}
-                            alt={member.name}
+                            src={member.image || "/placeholder.svg"}
+                            alt={member.fullName}
                           />
                           <AvatarFallback>
-                            {member.name
-                              .split(" ")
-                              .map((n) => n[0])
+                            {member.fullName
+                              ?.split(" ")
+                              .map((n: string) => n[0])
                               .join("")}
                           </AvatarFallback>
                         </Avatar>
                         <div>
-                          <div className="font-medium">{member.name}</div>
+                          <div className="font-medium">{member.fullName}</div>
                           <div className="text-sm text-muted-foreground">
                             {member.email}
                           </div>
@@ -628,7 +574,7 @@ export default function TeamPage() {
                             <Mail className="h-4 w-4 mr-2" />
                             Send Message
                           </DropdownMenuItem>
-                          {member.id !== 1 && (
+                          {member.id !== currentUser?.id && (
                             <DropdownMenuItem
                               onClick={() => handleRemoveMember(member.id)}
                               className="text-destructive"
@@ -642,19 +588,8 @@ export default function TeamPage() {
                     </div>
 
                     <div className="flex items-center justify-between">
-                      {getRoleBadge(member.role)}
-                      {getStatusBadge(member.status)}
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-4 text-sm text-muted-foreground">
-                      <div>
-                        <span className="font-medium">Posts:</span>{" "}
-                        {member.postsCount}
-                      </div>
-                      <div>
-                        <span className="font-medium">Joined:</span>{" "}
-                        {formatDate(member.joinedAt)}
-                      </div>
+                      {getRoleBadge(member.role?.toLowerCase() || 'member')}
+                      {getStatusBadge("active")}
                     </div>
                   </div>
                 </CardContent>

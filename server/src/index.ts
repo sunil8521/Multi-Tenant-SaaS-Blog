@@ -14,10 +14,11 @@ import { toNodeHandler } from "better-auth/node";
 import userRoutes from "./routes/user.routes.js";
 import teamRoutes from "./routes/team.routes.js";
 import postRoutes from "./routes/post.routes.js";
+import paymentRoutes from "./routes/payment.routes.js";
 
 
 export const envMode = process.env.NODE_ENV;
-const port: number = 3000;
+const port: number = Number(process.env.PORT) || 3000;
 const app = express();
 
 app.use(
@@ -34,20 +35,22 @@ app.use(
     origin: (origin, callback) => {
       if (!origin) return callback(null, true); // allow server-side requests
 
-      // Allow main + subdomains of blogapp.tech
-      const allowedPattern =/^http?:\/\/([a-z0-9-]+\.)?blogapp\.tech(?::5173)?$/;
-      const allowedPatterns = /^https?:\/\/([a-z0-9-]+\.)?sunilspace\.me$/;
+      const domain = process.env.CLIENT_DOMAIN || "blog.com";
+      // Escape dots for regex
+      const escaped = domain.replace(/\./g, "\\.");
+      const allowedPatterns = [
+        new RegExp(`^https?:\\/\\/([a-z0-9-]+\\.)?${escaped}(?::\\d+)?$`),
+      ];
 
-      if (allowedPattern.test(origin)||allowedPatterns.test(origin)) {
-        callback(null, true); 
+      if (allowedPatterns.some((p) => p.test(origin))) {
+        callback(null, true);
       } else {
         callback(new Error("CORS not allowed for this origin: " + origin));
       }
     },
     
-    credentials: true, // ✅ Needed for cookies (BetterAuth sessions),
+    credentials: true, 
     methods: ["GET", "PUT", "PATCH", "POST", "DELETE"],
-    // allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
     optionsSuccessStatus: 204,
   })
 );
@@ -63,6 +66,7 @@ app.all(/^\/api\/auth(?:\/.*)?$/, toNodeHandler(auth));
 app.use("/api/user", userRoutes);
 app.use("/api/team", teamRoutes);
 app.use("/api/post", postRoutes);
+app.use("/api/payment", paymentRoutes);
 
 //404
 app.get(/.*/, (req, res) => {

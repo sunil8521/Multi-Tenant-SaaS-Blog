@@ -5,48 +5,29 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Bookmark, Search, Trash2, ExternalLink } from "lucide-react"
 import { toast } from "sonner"
+import { useGetBookmarksQuery, useBookmarkPostMutation } from "@/state/api/postApi"
+import { Link } from "react-router-dom"
+import Loading from "@/components/custom/Loading"
 
 export default function UserBookmarksPage() {
+  const { data: bookmarksData, isLoading } = useGetBookmarksQuery()
+  const [toggleBookmark] = useBookmarkPostMutation()
   const [searchQuery, setSearchQuery] = useState("")
-  const [bookmarks, setBookmarks] = useState([
-    {
-      id: 1,
-      title: "Getting Started with React 19",
-      author: "Sarah Chen",
-      authorAvatar: "/sarah-chen-avatar.jpg",
-      excerpt: "Learn the fundamentals of React 19 and its new features...",
-      savedAt: "2 days ago",
-      category: "React",
-    },
-    {
-      id: 2,
-      title: "Advanced TypeScript Patterns",
-      author: "Marcus Johnson",
-      authorAvatar: "/marcus-johnson-avatar.jpg",
-      excerpt: "Master advanced TypeScript patterns for scalable applications...",
-      savedAt: "1 week ago",
-      category: "TypeScript",
-    },
-    {
-      id: 3,
-      title: "Building Scalable APIs",
-      author: "Emily Rodriguez",
-      authorAvatar: "/emily-rodriguez-avatar.jpg",
-      excerpt: "Best practices for designing and building scalable REST APIs...",
-      savedAt: "2 weeks ago",
-      category: "Backend",
-    },
-  ])
 
+  const bookmarks = bookmarksData?.bookmarks || []
   const filteredBookmarks = bookmarks.filter(
-    (bookmark) =>
-      bookmark.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      bookmark.author.toLowerCase().includes(searchQuery.toLowerCase()),
+    (bookmark: any) =>
+      bookmark.post.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      bookmark.post.author.fullName.toLowerCase().includes(searchQuery.toLowerCase()),
   )
 
-  const handleRemoveBookmark = (id: number) => {
-    setBookmarks(bookmarks.filter((b) => b.id !== id))
-    toast.success("Bookmark removed")
+  const handleRemoveBookmark = async (id: string) => {
+    try {
+      await toggleBookmark({ postId: id }).unwrap()
+      toast.success("Bookmark removed")
+    } catch (error) {
+      toast.error("Failed to remove bookmark")
+    }
   }
 
   return (
@@ -70,38 +51,46 @@ export default function UserBookmarksPage() {
         </div>
 
         {/* Bookmarks List */}
-        {filteredBookmarks.length > 0 ? (
+        {isLoading ? (
+          <Loading message="Loading bookmarks..." />
+        ) : filteredBookmarks.length > 0 ? (
           <div className="space-y-4">
-            {filteredBookmarks.map((bookmark) => (
+            {filteredBookmarks.map((bookmark: any) => (
               <Card key={bookmark.id} className="hover:shadow-md transition-shadow">
                 <CardContent className="pt-6">
                   <div className="flex items-start justify-between gap-4">
                     <div className="flex-1 space-y-2">
                       <div className="flex items-center gap-2">
-                        <h3 className="font-semibold text-lg hover:text-primary cursor-pointer">{bookmark.title}</h3>
-                        <span className="text-xs bg-primary/10 text-primary px-2 py-1 rounded">
-                          {bookmark.category}
-                        </span>
+                        <Link to={`/blog/${bookmark.post.slug}`}>
+                          <h3 className="font-semibold text-lg hover:text-primary cursor-pointer">{bookmark.post.title}</h3>
+                        </Link>
+                        {bookmark.post.tags?.[0] && (
+                          <span className="text-xs bg-primary/10 text-primary px-2 py-1 rounded">
+                            {bookmark.post.tags[0]}
+                          </span>
+                        )}
                       </div>
-                      <p className="text-sm text-muted-foreground">{bookmark.excerpt}</p>
+                      <p className="text-sm text-muted-foreground line-clamp-2">{bookmark.post.excerpt}</p>
                       <div className="flex items-center gap-2 pt-2">
                         <Avatar className="h-6 w-6">
-                          <AvatarImage src={bookmark.authorAvatar || "/placeholder.svg"} alt={bookmark.author} />
-                          <AvatarFallback>{bookmark.author.charAt(0)}</AvatarFallback>
+                          <AvatarImage src={bookmark.post.author?.image || "/placeholder.svg"} alt={bookmark.post.author?.fullName} />
+                          <AvatarFallback>{bookmark.post.author?.fullName?.charAt(0)}</AvatarFallback>
                         </Avatar>
                         <span className="text-sm text-muted-foreground">
-                          {bookmark.author} • Saved {bookmark.savedAt}
+                          {bookmark.post.author?.fullName} • Saved {new Date(bookmark.createdAt).toLocaleDateString()}
                         </span>
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
-                      <Button variant="ghost" size="icon">
-                        <ExternalLink className="h-4 w-4" />
+                      <Button variant="ghost" size="icon" asChild>
+                        <Link to={`/blog/${bookmark.post.slug}`}>
+                          <ExternalLink className="h-4 w-4" />
+                        </Link>
                       </Button>
                       <Button
                         variant="ghost"
                         size="icon"
-                        onClick={() => handleRemoveBookmark(bookmark.id)}
+                        onClick={() => handleRemoveBookmark(bookmark.postId)}
                         className="text-destructive hover:text-destructive"
                       >
                         <Trash2 className="h-4 w-4" />

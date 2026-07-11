@@ -2,27 +2,9 @@ import prisma from "../db/client.js";
 import type { Request, Response, NextFunction } from "express";
 import { TryCatch } from "../middlewares/error.js";
 import ErrorHandler from "../utils/errorHandler.js";
-import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import slugify from "slugify";
 import { nanoid } from "nanoid";
-
-const client = new S3Client({
-  region: process.env.AWS_REGION!,
-  credentials: {
-    accessKeyId: process.env.AWS_ACCESS_KEY!,
-    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY!,
-  },
-});
-const CreatePresignedUrl = async (key: string): Promise<string> => {
-  const command = new PutObjectCommand({
-    Bucket: process.env.S3_BUCKET_NAME!,
-    Key: key,
-    ContentType: "image/*",
-  });
-  const url = await getSignedUrl(client, command, { expiresIn: 3600 });
-  return url;
-};
+import { getCloudinary } from "../config/cloudinary.js";
 
 export const calculateReadTime = (content: string): string => {
   const words = content.trim().split(/\s+/).length;
@@ -35,7 +17,7 @@ export const calculateReadTime = (content: string): string => {
 
 export const CreatePost = TryCatch(
   async (req: Request, res: Response, next: NextFunction) => {
-    const { title, excerpt, content, tags, coverImage } = req.body;
+    const { title, excerpt, content, tags, coverImage, isDraft } = req.body;
 
     const slug = slugify.default(title, { lower: true, strict: true });
     const uniqueId = nanoid(6);
@@ -54,8 +36,8 @@ export const CreatePost = TryCatch(
           authorId: req.user!.id,
           teamId: req.teamId!,
           readTime: calculateReadTime(content),
-          publishedAt: new Date(),
-          published: true,
+          publishedAt: isDraft ? null : new Date(),
+          published: !isDraft,
           image: coverImage,
         },
       });
@@ -533,12 +515,28 @@ export const UpdateMyPost = TryCatch(
     if (tags && Array.isArray(tags)) {
       await prisma.postOnTag.deleteMany({ where: { postId: post.id } });
 
-      await prisma.postOnTag.createMany({
-        data: tags.map((t: string) => ({
-          postId: post.id,
-          tagId: t, // you should validate tags exist or create on fly
-        })),
-      });
+      for (const tagName of tags) {
+        const tag = await prisma.tag.upsert({
+          where: {
+            name_teamId: { name: tagName, teamId: req.teamId! },
+          },
+          update: {
+            usageCount: { increment: 1 },
+          },
+          create: {
+            name: tagName,
+            teamId: req.teamId!,
+            usageCount: 1,
+          },
+        });
+
+        await prisma.postOnTag.create({
+          data: {
+            postId: post.id,
+            tagId: tag.id,
+          },
+        });
+      }
     }
 
     return res.status(200).json({
@@ -568,6 +566,7 @@ export const GetMyPost = TryCatch(
       where: {
         authorId: userId,
         teamId,
+        published: true
       },
       select: {
         id: true,
@@ -587,7 +586,7 @@ export const GetMyPost = TryCatch(
     });
 
     const total = await prisma.post.count({
-      where: { authorId: userId, teamId },
+      where: { authorId: userId, teamId, published: true },
     });
 
     return res.status(200).json({
@@ -600,6 +599,99 @@ export const GetMyPost = TryCatch(
         limit,
         totalPages: Math.ceil(total / limit),
       },
+    });
+  }
+);
+
+export const GetMyDrafts = TryCatch(
+  async (req: Request, res: Response, next: NextFunction) => {
+    const userId = req.user?.id;
+    const teamId = req.teamId;
+    const page = Number(req.query.page) || 1;
+    const limit = Number(req.query.limit) || 10;
+    const skip = (page - 1) * limit;
+
+    if (!userId || !teamId) {
+      return next(
+        new ErrorHandler(400, "Unauthorized or missing team/subdomain")
+      );
+    }
+
+    const posts = await prisma.post.findMany({
+      where: {
+        authorId: userId,
+        teamId,
+        published: false
+      },
+      select: {
+        id: true,
+        title: true,
+        slug: true,
+        image: true,
+        excerpt: true,
+        createdAt: true,
+        updatedAt: true,
+        _count: {
+          select: { comments: true, likes: true },
+        },
+      },
+      skip,
+      take: limit,
+      orderBy: { createdAt: "desc" },
+    });
+
+    const total = await prisma.post.count({
+      where: { authorId: userId, teamId, published: false },
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "My drafts fetched successfully",
+      posts,
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      },
+    });
+  }
+);
+
+export const PublishDraft = TryCatch(
+  async (req: Request, res: Response, next: NextFunction) => {
+    const { slug } = req.params;
+    const userId = req.user?.id;
+    const teamId = req.teamId;
+
+    if (!slug || !userId || !teamId) {
+      return next(new ErrorHandler(400, "Slug is required"));
+    }
+
+    const post = await prisma.post.findFirst({
+      where: { slug, teamId },
+    });
+
+    if (!post) {
+      return next(new ErrorHandler(404, "Draft not found"));
+    }
+
+    if (post.authorId !== userId) {
+      return next(new ErrorHandler(403, "Not authorized"));
+    }
+
+    const updatedPost = await prisma.post.update({
+      where: { id: post.id },
+      data: {
+        published: true,
+        publishedAt: new Date(),
+      },
+    });
+
+    res.status(200).json({
+      success: true,
+      message: "Draft published successfully",
+      data: updatedPost,
     });
   }
 );
@@ -646,15 +738,24 @@ export const DeleteMyPost = TryCatch(
   }
 );
 
-export const PresignedUrl = TryCatch(
+export const GenerateUploadSignature = TryCatch(
   async (req: Request, res: Response, next: NextFunction) => {
-    const { filetype } = req.body;
-    const filename = `${req.subdomain}/${Date.now()}.${filetype}`;
-    const url = await CreatePresignedUrl(filename);
+    const timestamp = Math.round(new Date().getTime() / 1000);
+    const folder = `saas-blog/${req.subdomain || "general"}`;
+    const cloudinary = getCloudinary();
+
+    const signature = cloudinary.utils.api_sign_request(
+      { timestamp, folder },
+      process.env.CLOUDINARY_API_SECRET!
+    );
+
     res.status(200).json({
       success: true,
-      url,
-      filename,
+      signature,
+      timestamp,
+      folder,
+      apiKey: process.env.CLOUDINARY_API_KEY,
+      cloudName: process.env.CLOUDINARY_NAME,
     });
   }
 );
@@ -691,3 +792,113 @@ export const toggleBookmark = TryCatch(async (req, res) => {
 
   return res.json({ bookmarked: true, message: "Bookmarked" });
 });
+
+export const toggleLike = TryCatch(async (req, res) => {
+  const { postId } = req.body;
+  const { user } = req;
+
+  const existing = await prisma.like.findUnique({
+    where: {
+      userId_postId: { userId: user!.id, postId },
+    },
+  });
+
+  if (existing) {
+    await prisma.like.delete({
+      where: {
+        userId_postId: { userId: user!.id, postId },
+      },
+    });
+
+    return res.json({ liked: false, message: "Like removed" });
+  }
+
+  await prisma.like.create({
+    data: {
+      userId: user!.id,
+      postId,
+    },
+  });
+
+  return res.json({ liked: true, message: "Liked" });
+});
+
+export const GetBookmarks = TryCatch(
+  async (req: Request, res: Response, next: NextFunction) => {
+    const userId = req.user?.id;
+    if (!userId) {
+      return next(new ErrorHandler(401, "Unauthorized"));
+    }
+
+    const page = Number(req.query.page) || 1;
+    const limit = Number(req.query.limit) || 10;
+    const skip = (page - 1) * limit;
+
+    const bookmarks = await prisma.bookmark.findMany({
+      where: { userId },
+      include: {
+        post: {
+          select: {
+            id: true,
+            title: true,
+            slug: true,
+            image: true,
+            excerpt: true,
+            createdAt: true,
+            author: { select: { fullName: true, image: true } },
+          },
+        },
+      },
+      skip,
+      take: limit,
+      orderBy: { createdAt: "desc" },
+    });
+
+    const total = await prisma.bookmark.count({
+      where: { userId },
+    });
+
+    res.status(200).json({
+      success: true,
+      bookmarks: bookmarks.map(b => b.post),
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      },
+    });
+  }
+);
+
+export const DeleteComment = TryCatch(
+  async (req: Request, res: Response, next: NextFunction) => {
+    const { commentId } = req.params;
+    const userId = req.user?.id;
+
+    if (!commentId || !userId) {
+      return next(new ErrorHandler(400, "Missing required fields"));
+    }
+
+    const comment = await prisma.comment.findUnique({
+      where: { id: commentId },
+    });
+
+    if (!comment) {
+      return next(new ErrorHandler(404, "Comment not found"));
+    }
+
+    if (comment.authorId !== userId) {
+      return next(new ErrorHandler(403, "Not authorized to delete this comment"));
+    }
+
+    await prisma.comment.delete({
+      where: { id: commentId },
+    });
+
+    res.status(200).json({
+      success: true,
+      message: "Comment deleted successfully",
+    });
+  }
+);

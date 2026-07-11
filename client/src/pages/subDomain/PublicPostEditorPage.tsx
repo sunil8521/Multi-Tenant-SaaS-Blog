@@ -38,11 +38,11 @@ import { toast } from "sonner";
 
 import {
   useCreatePostMutation,
-  usePostImageMutation,
+  useLazyGetUploadSignatureQuery,
 } from "../../state/api/postApi";
 export default function PublicPostEditorPage() {
   const navigate = useNavigate();
-  const [postImage] = usePostImageMutation();
+  const [getUploadSignature] = useLazyGetUploadSignatureQuery();
   const [createPost, { isLoading:isPublishing }] = useCreatePostMutation();
 
   const [tags, setTags] = useState<string[]>([]);
@@ -481,7 +481,7 @@ export default function PublicPostEditorPage() {
     if (type === "image") {
       if (!imageKey) return;
 
-      const url = `https://d1egxlljzt31im.cloudfront.net/${imageKey}`;
+      const url = imageKey; // imageKey is now the full Cloudinary URL
       const before = value.slice(0, start);
       const after = value.slice(end);
 
@@ -509,29 +509,41 @@ export default function PublicPostEditorPage() {
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const fileType = file.type.split("/")[1];
     setLoading(true);
     try {
-      const response = await postImage({ filetype: fileType }).unwrap();
-      const { url, filename } = response;
-      const res = await fetch(url!, {
-        method: "PUT",
-        headers: {
-          "Content-Type": file.type,
-        },
-        body: file,
+      // 1. Get signature from our backend
+      const signatureResponse = await getUploadSignature().unwrap();
+
+      // 2. Upload directly to Cloudinary
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("api_key", signatureResponse.apiKey);
+      formData.append("timestamp", signatureResponse.timestamp.toString());
+      formData.append("signature", signatureResponse.signature);
+      formData.append("folder", signatureResponse.folder);
+
+      const cloudinaryUrl = `https://api.cloudinary.com/v1_1/${signatureResponse.cloudName}/auto/upload`;
+
+      const uploadResponse = await fetch(cloudinaryUrl, {
+        method: "POST",
+        body: formData,
       });
-      if (addInEditor) {
-        insertFormatting("image", filename);
+
+      if (!uploadResponse.ok) {
+        throw new Error("Failed to upload to Cloudinary");
       }
 
-      if (!res.ok) {
-        throw new Error("Upload failed: ");
+      const finalAsset = await uploadResponse.json();
+      const url = finalAsset.secure_url;
+
+      if (addInEditor) {
+        insertFormatting("image", url);
       }
-      setUploadedFileKey(filename);
+
+      setUploadedFileKey(url);
     } catch (err) {
       toast.error("Failed to upload image.");
-      // console.log(err);
+      console.error(err);
     } finally {
       setLoading(false);
     }
@@ -657,7 +669,7 @@ export default function PublicPostEditorPage() {
                     {/* Image Preview */}
                     <div className="w-[180px] h-[100px] border border-muted-foreground/30 rounded-md overflow-hidden">
                       <img
-                        src={`https://blogapp0x.s3.us-east-1.amazonaws.com/${uploadedFileKey}`}
+                        src={uploadedFileKey}
                         alt="Cover Preview"
                         className="w-full h-full object-cover"
                       />
@@ -873,7 +885,7 @@ export default function PublicPostEditorPage() {
                     {uploadedFileKey && (
                       <div className="aspect-video relative overflow-hidden rounded-lg">
                         <img
-                          src={`https://blogapp0x.s3.us-east-1.amazonaws.com/${uploadedFileKey}`}
+                          src={uploadedFileKey}
                           alt="Featured"
                           className="w-full h-full object-cover"
                         />

@@ -284,7 +284,7 @@ const toggleReplies = async (commentId: string) => {
                   {Number(postData?.likeCount) + (isLiked ? 1 : 0)}
                 </Button>``
 
-                <BookmarkButton postId={postData?.id} isMarked={false} />
+                <BookmarkButton postId={postData?.id} />
 
                 <div className="relative">
                   <Button
@@ -331,8 +331,7 @@ const toggleReplies = async (commentId: string) => {
           {postData?.image && (
             <div className="aspect-video relative overflow-hidden rounded-lg mb-8">
               <img
-                // src={`https://d1egxlljzt31im.cloudfront.net/${postData.image}`}
-                src={`https://blogapp0x.s3.us-east-1.amazonaws.com/${postData.image}`}
+                src={postData.image}
                 alt={postData.title}
                 className="w-full h-full object-cover"
               />

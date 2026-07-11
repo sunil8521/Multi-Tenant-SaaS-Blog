@@ -1,16 +1,15 @@
 import { createApi, fetchBaseQuery } from "@reduxjs/toolkit/query/react";
-import { Book } from "lucide-react";
 
 //------------------------------
 interface PostImageResponse {
   success: boolean;
-  url: string | null;
-  filename: string;
+  signature: string;
+  timestamp: number;
+  folder: string;
+  apiKey: string;
+  cloudName: string;
 }
-interface PostImageRequest {
-  filetype: string;
-}
-//------------------------------
+// No request type needed — we send FormData directly
 interface CreatePostRequest {
   title: string;
   excerpt: string;
@@ -173,6 +172,26 @@ interface GetMyPostResponse {
   };
 }
 
+interface GetBookmarksResponse {
+  success: boolean;
+  bookmarks: any[]; // Or more specific type
+}
+
+interface GetDraftsResponse {
+  success: boolean;
+  drafts: any[]; // Or more specific type
+}
+
+interface PublishDraftResponse {
+  success: boolean;
+  message: string;
+}
+
+interface DeletePostResponse {
+  success: boolean;
+  message: string;
+}
+
 const postApi = createApi({
   reducerPath: "postApi",
   baseQuery: fetchBaseQuery({
@@ -185,14 +204,15 @@ const postApi = createApi({
     "Tags",
     "Comments",
     "Replies",
-    "MyPosts"
+    "MyPosts",
+    "Bookmarks",
+    "Drafts"
   ],
   endpoints: (builder) => ({
-    postImage: builder.mutation<PostImageResponse, PostImageRequest>({
-      query: (data) => ({
-        url: "/post/presign",
-        method: "POST",
-        body: data,
+    getUploadSignature: builder.query<PostImageResponse, void>({
+      query: () => ({
+        url: "/post/upload-signature",
+        method: "GET",
       }),
     }),
     createPost: builder.mutation<CreatePostResponse, CreatePostRequest>({
@@ -201,9 +221,21 @@ const postApi = createApi({
         method: "POST",
         body: data,
       }),
-       invalidatesTags: [
+      invalidatesTags: [
         { type: "Posts", id: "LIST" },
-        { type: "MyPosts", id: "LIST" }
+        { type: "MyPosts", id: "LIST" },
+        "Drafts"
+      ]
+    }),
+    deletePost: builder.mutation<DeletePostResponse, string>({
+      query: (slug) => ({
+        url: `/post/delete/${slug}`,
+        method: "DELETE",
+      }),
+      invalidatesTags: [
+        { type: "Posts", id: "LIST" },
+        { type: "MyPosts", id: "LIST" },
+        "Drafts"
       ]
     }),
     getAllPost: builder.query<GetAllPostResponse, GetAllPostRequest>({
@@ -298,6 +330,27 @@ const postApi = createApi({
             providesTags: [{ type: "MyPosts", id: "LIST" }]
 
      }),
+     getBookmarks: builder.query<GetBookmarksResponse, void>({
+      query: () => ({
+        url: `/post/bookmarks`,
+        method: "GET",
+      }),
+      providesTags: ["Bookmarks"],
+     }),
+     getMyDrafts: builder.query<GetDraftsResponse, void>({
+      query: () => ({
+        url: `/post/drafts`,
+        method: "GET",
+      }),
+      providesTags: ["Drafts"],
+     }),
+     publishDraft: builder.mutation<PublishDraftResponse, string>({
+      query: (slug) => ({
+        url: `/post/publish-draft/${slug}`,
+        method: "POST",
+      }),
+      invalidatesTags: ["Drafts", { type: "MyPosts", id: "LIST" }],
+     }),
      BookmarkPost: builder.mutation<{ bookmarked: boolean; message: string }, { postId: string }>({
       query: ({ postId }) => ({
         url: `/post/bookmark-post`,
@@ -307,8 +360,18 @@ const postApi = createApi({
       //  invalidatesTags: (_r, _e, { postId }) => [
       //   { type: "SinglePost", id: postId }
       // ]
+      invalidatesTags: ["Bookmarks"]
      }),
-     
+     LikePost: builder.mutation<{ liked: boolean; message: string }, { postId: string }>({
+      query: ({ postId }) => ({
+        url: `/post/like-post`,
+        method: "POST",
+        body: { postId },
+      }),
+      invalidatesTags: (_r, _e, { postId }) => [
+        { type: "SinglePost", id: postId }
+      ]
+     }),
 
 
 
@@ -316,7 +379,8 @@ const postApi = createApi({
 });
 
 export const {
-  usePostImageMutation,
+  useGetUploadSignatureQuery,
+  useLazyGetUploadSignatureQuery,
   useCreatePostMutation,
   useGetAllPostQuery,
   useGetAllTagsQuery,
@@ -326,6 +390,11 @@ export const {
   useCreateCommentReplyMutation,
   useLazyGetCommentRepliesQuery,
   useGetMyPostQuery,
-  useBookmarkPostMutation
+  useGetBookmarksQuery,
+  useGetMyDraftsQuery,
+  usePublishDraftMutation,
+  useDeletePostMutation,
+  useBookmarkPostMutation,
+  useLikePostMutation
 } = postApi;
 export default postApi;

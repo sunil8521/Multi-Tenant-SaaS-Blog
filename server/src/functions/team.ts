@@ -78,7 +78,11 @@ export const CreateTeam = TryCatch(
       html: welcomeEmailTemplate(
         teamName,
         subdomain,
-        "https://" + subdomain + ".sunilspace.me",
+        `${process.env.CLIENT_PROTOCOL}://${subdomain}.${
+          process.env.NODE_ENV === "PRODUCTION"
+            ? process.env.CLIENT_DOMAIN
+            : `${process.env.CLIENT_DOMAIN}:5173`
+        }`,
         email,
         fullName
       ),
@@ -104,5 +108,106 @@ export const CheckSubdomin = TryCatch(
       select: { id: true },
     });
     res.json({ exists: !!team });
+  }
+);
+
+export const GetDashboardStats = TryCatch(
+  async (req: Request, res: Response, next: NextFunction) => {
+    const teamId = req.teamId;
+    if (!teamId) return next(new ErrorHandler(400, "Team ID required"));
+
+    const [totalUsers, totalPosts, totalDrafts] = await Promise.all([
+      prisma.teamMember.count({ where: { teamId } }),
+      prisma.post.count({ where: { teamId, published: true } }),
+      prisma.post.count({ where: { teamId, published: false } })
+    ]);
+
+    res.status(200).json({
+      success: true,
+      stats: {
+        totalUsers,
+        totalPosts,
+        totalDrafts
+      }
+    });
+  }
+);
+
+export const GetAllTeamUsers = TryCatch(
+  async (req: Request, res: Response, next: NextFunction) => {
+    const teamId = req.teamId;
+    if (!teamId) return next(new ErrorHandler(400, "Team ID required"));
+
+    const users = await prisma.teamMember.findMany({
+      where: { teamId },
+      include: {
+        user: { select: { id: true, fullName: true, email: true, image: true, jobTitle: true } }
+      }
+    });
+
+    res.status(200).json({
+      success: true,
+      users: users.map(m => ({ ...m.user, role: m.role }))
+    });
+  }
+);
+
+export const RemoveTeamUser = TryCatch(
+  async (req: Request, res: Response, next: NextFunction) => {
+    const { userId } = req.params;
+    const teamId = req.teamId;
+
+    if (!teamId || !userId) return next(new ErrorHandler(400, "Missing parameters"));
+
+    // Ensure we don't delete the team owner
+    const team = await prisma.team.findUnique({ where: { id: teamId } });
+    if (team?.ownerId === userId) {
+      return next(new ErrorHandler(403, "Cannot remove team owner"));
+    }
+
+    await prisma.teamMember.delete({
+      where: { teamId_userId: { teamId, userId } }
+    });
+
+    res.status(200).json({ success: true, message: "User removed from team" });
+  }
+);
+
+export const UpdateTeamSettings = TryCatch(
+  async (req: Request, res: Response, next: NextFunction) => {
+    const teamId = req.teamId;
+    const { name, category } = req.body;
+
+    if (!teamId) return next(new ErrorHandler(400, "Team ID required"));
+
+    const updatedTeam = await prisma.team.update({
+      where: { id: teamId },
+      data: { name, category }
+    });
+
+    res.status(200).json({ success: true, message: "Settings updated", team: updatedTeam });
+  }
+);
+
+export const ChangeTeamMemberRole = TryCatch(
+  async (req: Request, res: Response, next: NextFunction) => {
+    const { userId } = req.params;
+    const { role } = req.body;
+    const teamId = req.teamId;
+
+    if (!teamId || !userId || !role) return next(new ErrorHandler(400, "Missing parameters"));
+
+    // Ensure we don't change the team owner's role
+    const team = await prisma.team.findUnique({ where: { id: teamId } });
+    if (team?.ownerId === userId) {
+      return next(new ErrorHandler(403, "Cannot change team owner's role"));
+    }
+
+    await prisma.teamMember.update({
+      where: { teamId_userId: { teamId, userId } },
+      data: { role }
+    });
+
+    res.status(200).json({ success: true, message: "User role updated successfully" });
   }
 );

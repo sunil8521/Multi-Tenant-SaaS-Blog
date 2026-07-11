@@ -1,47 +1,30 @@
-// // redisClient.ts
-// import { Redis } from "ioredis";
+import { Redis } from "ioredis";
 
-// const MAX_RETRIES = 2;
-// let retryCount = 0;
-// let redisInstance: Redis | null = null;
+const REDIS_URL = process.env.REDIS_URL || "redis://localhost:6379";
 
-// export const createRedisConnection = async (): Promise<Redis> => {
-//   if (redisInstance) return redisInstance; // ✅ reuse existing connection
+// Shared connection for general use (caching, etc.)
+let redisInstance: Redis | null = null;
 
-//   return new Promise<Redis>((resolve, reject) => {
-//     const redis = new Redis({
-//       host: "127.0.0.1",
-//       port: 6379,
-//       retryStrategy: () => null,
-//       maxRetriesPerRequest: null,
-//     });
+export const getRedis = (): Redis => {
+  if (!redisInstance) {
+    redisInstance = new Redis(REDIS_URL, {
+      maxRetriesPerRequest: null, // Required by BullMQ
+    });
 
-//     redis.on("connect", () => {
-//       console.log("✅ Redis connected successfully");
-//       retryCount = 0;
-//       redisInstance = redis;
-//       resolve(redis);
-//     });
+    redisInstance.on("connect", () => {
+      console.log("✅ Redis connected successfully");
+    });
 
-//     redis.on("error", async (err) => {
-//       console.error(`❌ Redis connection error: ${err.message}`);
-//       redis.disconnect();
+    redisInstance.on("error", (err: Error) => {
+      console.error(`❌ Redis connection error: ${err.message}`);
+    });
+  }
+  return redisInstance;
+};
 
-//       if (retryCount < MAX_RETRIES) {
-//         retryCount++;
-//         console.log(`🔁 Retrying to connect to Redis... (attempt ${retryCount})`);
-//         setTimeout(async () => {
-//           try {
-//             const newRedis = await createRedisConnection();
-//             resolve(newRedis);
-//           } catch (e) {
-//             reject(e);
-//           }
-//         }, 2000);
-//       } else {
-//         console.error("🚨 Max Redis connection attempts reached. Exiting...");
-//         process.exit(1);
-//       }
-//     });
-//   });
-// };
+// Factory for BullMQ (it needs fresh connections)
+export const createRedisConnection = () => {
+  return new Redis(REDIS_URL, {
+    maxRetriesPerRequest: null,
+  });
+};

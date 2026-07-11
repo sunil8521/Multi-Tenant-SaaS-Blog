@@ -21,8 +21,10 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Upload, Save, Trash2, AlertTriangle, Loader2, Palette } from "lucide-react"
 import { toast } from "sonner"
+import { useUpdateTeamSettingsMutation } from "@/state/api/teamApi"
 
 export default function TeamSettingsPage() {
+  const [updateTeamSettings] = useUpdateTeamSettingsMutation();
   const [isSaving, setIsSaving] = useState(false)
   const [settings, setSettings] = useState({
     // General
@@ -63,8 +65,10 @@ export default function TeamSettingsPage() {
     setIsSaving(true)
 
     try {
-      // Simulate API call
-      await new Promise((resolve) => setTimeout(resolve, 2000))
+      await updateTeamSettings({
+        name: settings.teamName,
+        category: "Technology", // Or a dynamic category field if we add one
+      }).unwrap();
       toast.success("Settings saved successfully!")
     } catch (error) {
       toast.error("Failed to save settings. Please try again.")

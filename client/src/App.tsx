@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect ,useRef} from "react";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import AuthLayout from "./layouts/AuthLayout";
 import MainLayout from "./layouts/MainLayout";
@@ -52,6 +52,7 @@ const UserBookmarksPage = lazy(
 const UserDraftsPage = lazy(() => import("./pages/subDomain/UserDraftsPage"));
 
 function App() {
+  
   const dispatch = useAppDispatch();
   const loadingState = useAppSelector((state) => state.auth.isLoading);
   const subDomain = useAppSelector((state) => state.auth.subDomain);
@@ -97,6 +98,9 @@ function App() {
       ),
     },
   ];
+
+
+
   const subDomainPublicRoutes = [
     { path: "/", element: <PublicBlogPage /> },
     {
@@ -167,8 +171,10 @@ function App() {
   useEffect(() => {
     const hostname = window.location.hostname;
     const parts = hostname.split(".");
-    const baseDomain = "sunilspace.me";
-    // const baseDomain = "blogapp.tech";
+    console.log(parts)
+    // const baseDomain = "sunilspace.me";
+    const baseDomain = "blog.com";
+
     const isSubdomain = parts.length === 3 && hostname.endsWith(baseDomain);
     const detectedSubdomain = isSubdomain ? parts[0] : null;
     if (detectedSubdomain) {
@@ -242,13 +248,12 @@ function App() {
 
               <Route path="*" element={<RouteNotFound />} />
             </Routes>
+            
           </Suspense>
         ) : (
-          <Suspense fallback={<LoadingPage />}>
             <Routes>
               <Route path="*" element={<TeamNotFound />} />
             </Routes>
-          </Suspense>
         )
       ) : (
         <Suspense fallback={<LoadingPage />}>

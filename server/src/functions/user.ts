@@ -72,13 +72,15 @@ export const inviteUserToTeam = TryCatch(
       },
     });
 
+    const clientDomain = process.env.NODE_ENV === "PRODUCTION" ? process.env.CLIENT_DOMAIN : `${process.env.CLIENT_DOMAIN}:5173`;
+    const inviteLink = `${process.env.CLIENT_PROTOCOL}://${req.subdomain!}.${clientDomain}/join?c=${code}`;
     await sendEmailJob({
       to: email,
       subject: "You're invited to join a team!",
       html: userInviteTemplate(
         req.teamName!,
         req.subdomain!,
-        `http://${req.subdomain!}.blogapp.tech:5173/join?c=${code}`
+        inviteLink
       ),
     });
 
@@ -119,6 +121,7 @@ export const verifyInviteToken = TryCatch(
     const user = await prisma.user.findUnique({
       where: { email: invite.email },
     });
+    
     if (user) {
       const member = await prisma.teamMember.findUnique({
         where: {
@@ -135,21 +138,6 @@ export const verifyInviteToken = TryCatch(
         );
       }
 
-      // 5️⃣ Response handling
-      if (!user) {
-        return res.status(200).json({
-          success: true,
-          signup: true,
-          message: "Valid token, proceed to signup",
-          data: {
-            id: invite.id,  
-            email: invite.email,
-            teamId: invite.teamId,
-            role: invite.role,
-          },
-        });
-      }
-
       // User exists — direct them to join team
       return res.status(200).json({
         success: true,
@@ -163,6 +151,19 @@ export const verifyInviteToken = TryCatch(
         },
       });
     }
+
+    // 5️⃣ User does not exist - proceed to signup
+    return res.status(200).json({
+      success: true,
+      signup: true,
+      message: "Valid token, proceed to signup",
+      data: {
+        id: invite.id,  
+        email: invite.email,
+        teamId: invite.teamId,
+        role: invite.role,
+      },
+    });
   }
 );
 

@@ -1,11 +1,9 @@
-import pkg from "@prisma/client";
-const { PrismaClient } = pkg;
-import type {PrismaClient as pc} from "@prisma/client";
+import { PrismaClient } from "@prisma/client";
 
 // Extend NodeJS global type to store Prisma instance
 declare global {
   // eslint-disable-next-line no-var
-  var prisma: pc | undefined;
+  var prisma: PrismaClient | undefined;
 }
 
 // Use existing global in dev, or create a new instance

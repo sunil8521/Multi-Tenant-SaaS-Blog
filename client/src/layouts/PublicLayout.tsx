@@ -41,7 +41,7 @@ function PublicLayout() {
           <div className="flex h-16 items-center justify-between">
             {/* Logo */}
             <Link to="/" className="flex items-center space-x-2">
-              <span className="font-bold text-xl">TeamLog</span>
+              <span className="font-bold text-xl">TeamBlog</span>
             </Link>
 
             {/* Desktop Navigation */}
@@ -208,7 +208,7 @@ function PublicLayout() {
             <div className="space-y-4">
               <div className="flex items-center space-x-2">
                 <Link to="/" className="flex items-center space-x-2">
-                  <span className="font-bold text-xl">TeamLog</span>
+                  <span className="font-bold text-xl">TeamBlog</span>
                 </Link>
               </div>
               <p className="text-sm text-muted-foreground">
@@ -308,7 +308,7 @@ function PublicLayout() {
           </div>
 
           <div className="border-t mt-8 pt-8 text-center text-sm text-muted-foreground">
-            <p>&copy; 2024 TeamLog. All rights reserved.</p>
+            <p>&copy; 2024 TeamBlog. All rights reserved.</p>
           </div>
         </div>
       </footer>
