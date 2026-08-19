@@ -6,6 +6,7 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import slugify from "slugify";
 import { nanoid } from "nanoid";
+import { trackPostView, getPostViewCount, getPostAnalytics, getTeamAnalytics } from "../utils/dynamodb.js";
 
 const client = new S3Client({
   region: process.env.AWS_REGION!,
@@ -97,7 +98,7 @@ export const CreatePost = TryCatch(
 
 export const GetAllPost = TryCatch(
   async (req: Request, res: Response, next: NextFunction) => {
-    const { subDomain } = req.params;
+    const subDomain = req.params.subDomain as string;
     const {
       page = 1,
       limit = 10,
@@ -113,7 +114,7 @@ export const GetAllPost = TryCatch(
 
     // 1️⃣ Find Team by subDomain
     const team = await prisma.team.findUnique({
-      where: { subdomain: subDomain! },
+      where: { subdomain: subDomain },
       select: { id: true },
     });
 
@@ -200,10 +201,10 @@ export const GetAllPost = TryCatch(
 
 export const GetAllTags = TryCatch(
   async (req: Request, res: Response, next: NextFunction) => {
-    const { subDomain } = req.params;
+    const subDomain = req.params.subDomain as string;
     // 1️⃣ Find Team by subDomain
     const team = await prisma.team.findUnique({
-      where: { subdomain: subDomain! },
+      where: { subdomain: subDomain },
       select: { id: true },
     });
     if (!team) return next(new ErrorHandler(404, "Team not found"));
@@ -230,15 +231,16 @@ export const GetAllTags = TryCatch(
 
 export const GetPost = TryCatch(
   async (req: Request, res: Response, next: NextFunction) => {
-    const { subDomain, slug } = req.params;
+    const subDomain = req.params.subDomain as string;
+    const slug = req.params.slug as string;
     const userId = req.user?.id;
     const team = await prisma.team.findUnique({
-      where: { subdomain: subDomain! },
+      where: { subdomain: subDomain },
       select: { id: true },
     });
     if (!team) return next(new ErrorHandler(404, "Team not found"));
     const post = await prisma.post.findFirst({
-      where: { slug: slug!, teamId: team.id, published: true },
+      where: { slug, teamId: team.id, published: true },
       select: {
         id: true,
         title: true,
@@ -274,14 +276,25 @@ export const GetPost = TryCatch(
     });
     if (!post) return next(new ErrorHandler(404, "Post not found"));
 
+    // 🔥 Track post view in DynamoDB (fire-and-forget)
+    trackPostView({
+      postId: post.id,
+      teamId: team.id,
+      viewerIp: req.ip || (req.headers["x-forwarded-for"] as string) || undefined,
+      userAgent: req.headers["user-agent"] || undefined,
+    }).catch(() => {}); // silently ignore analytics errors
+
+    // Get view count from DynamoDB
+    const viewCount = await getPostViewCount(post.id);
+
     const response = {
       ...post,
       isLiked: post.likes?.length > 0,
       isBookmarked: post.bookmarks?.length > 0,
-
+      viewCount,
       commentCount: post._count.comments,
       likeCount: post._count.likes,
-      tags: post.tags.map((t) => t.tag.name),
+      tags: post.tags.map((t: { tag: { name: string } }) => t.tag.name),
     };
 
     delete (response as any).likes;
@@ -294,7 +307,7 @@ export const GetPost = TryCatch(
 // GET /posts/:postId/comments?page=1&limit=20
 export const GetPostComments = TryCatch(
   async (req: Request, res: Response, next: NextFunction) => {
-    const { postId } = req.params;
+    const postId = req.params.postId as string;
     const { page = 1, limit = 20 } = req.query;
 
     console.log("Fetching comments for postId:", postId);
@@ -303,7 +316,7 @@ export const GetPostComments = TryCatch(
 
     const [comments, total] = await Promise.all([
       prisma.comment.findMany({
-        where: { postId: postId!, parentId: null },
+        where: { postId, parentId: null },
         skip,
         take: Number(limit),
         orderBy: { createdAt: "desc" },
@@ -316,7 +329,7 @@ export const GetPostComments = TryCatch(
         },
       }),
       prisma.comment.count({
-        where: { postId: postId!, parentId: null },
+        where: { postId, parentId: null },
       }),
     ]);
 
@@ -333,7 +346,8 @@ export const GetPostComments = TryCatch(
 );
 export const GetReplyComments = TryCatch(
   async (req: Request, res: Response, next: NextFunction) => {
-    const { postId, commentId } = req.params;
+    const postId = req.params.postId as string;
+    const commentId = req.params.commentId as string;
 
     // Required fields check
     if (!postId || !commentId) {
@@ -344,7 +358,7 @@ export const GetReplyComments = TryCatch(
 
     // Check parent comment exists
     const parentComment = await prisma.comment.findUnique({
-      where: { id: commentId },
+      where: { id: commentId as string },
     });
 
     if (!parentComment) {
@@ -388,7 +402,7 @@ export const GetReplyComments = TryCatch(
 
 export const CreatePostComment = TryCatch(
   async (req: Request, res: Response, next: NextFunction) => {
-    const { postId } = req.params;
+    const postId = req.params.postId as string;
     const { content, authorId } = req.body;
 
     if (!content?.trim()) {
@@ -407,7 +421,7 @@ export const CreatePostComment = TryCatch(
     const comment = await prisma.comment.create({
       data: {
         content,
-        postId,
+        postId: postId as string,
         authorId,
       },
       include: {
@@ -426,7 +440,8 @@ export const CreatePostComment = TryCatch(
 
 export const CreatePostReply = TryCatch(
   async (req: Request, res: Response, next: NextFunction) => {
-    const { postId, commentId } = req.params;
+    const postId = req.params.postId as string;
+    const commentId = req.params.commentId as string;
     const { content, authorId } = req.body;
 
     if (!content?.trim()) {
@@ -443,7 +458,7 @@ export const CreatePostReply = TryCatch(
 
     // Validate parent comment
     const parentComment = await prisma.comment.findUnique({
-      where: { id: commentId! },
+      where: { id: commentId },
     });
 
     if (!parentComment) {
@@ -455,9 +470,9 @@ export const CreatePostReply = TryCatch(
     const reply = await prisma.comment.create({
       data: {
         content: content.trim(),
-        postId,
+        postId: postId as string,
         authorId,
-        parentId: commentId!,
+        parentId: commentId,
       },
       include: {
         author: { select: { id: true, fullName: true, image: true } },
@@ -474,7 +489,7 @@ export const CreatePostReply = TryCatch(
 
 export const UpdateMyPost = TryCatch(
   async (req: Request, res: Response, next: NextFunction) => {
-    const { slug } = req.params;
+    const slug = req.params.slug as string;
     const userId = req.user?.id;
     const teamId = req.teamId;
 
@@ -486,7 +501,7 @@ export const UpdateMyPost = TryCatch(
 
     // 1. Get post
     const post = await prisma.post.findFirst({
-      where: { slug, teamId: teamId! },
+      where: { slug: slug as string, teamId: teamId! },
     });
 
     if (!post) {
@@ -606,7 +621,7 @@ export const GetMyPost = TryCatch(
 
 export const DeleteMyPost = TryCatch(
   async (req: Request, res: Response, next: NextFunction) => {
-    const { slug } = req.params;
+    const slug = req.params.slug as string;
     const userId = req.user?.id;
     const teamId = req.teamId;
     // const role = req.user?.; // e.g., admin, editor, member
@@ -619,7 +634,7 @@ export const DeleteMyPost = TryCatch(
     // Find post
     const post = await prisma.post.findFirst({
       where: {
-        slug,
+        slug: slug as string,
         teamId: teamId!,
       },
     });
@@ -655,6 +670,47 @@ export const PresignedUrl = TryCatch(
       success: true,
       url,
       filename,
+    });
+  }
+);
+
+// ─── DynamoDB Analytics Endpoints ─────────────────────────
+
+export const GetPostViewAnalytics = TryCatch(
+  async (req: Request, res: Response, next: NextFunction) => {
+    const postId = req.params.postId as string;
+
+    if (!postId) {
+      return next(new ErrorHandler(400, "Post ID is required"));
+    }
+
+    const analytics = await getPostAnalytics(postId as string);
+
+    res.json({
+      success: true,
+      postId,
+      analytics,
+    });
+  }
+);
+
+export const GetTeamViewAnalytics = TryCatch(
+  async (req: Request, res: Response, next: NextFunction) => {
+    const subDomain = req.params.subDomain as string;
+
+    const team = await prisma.team.findUnique({
+      where: { subdomain: subDomain as string },
+      select: { id: true },
+    });
+
+    if (!team) return next(new ErrorHandler(404, "Team not found"));
+
+    const analytics = await getTeamAnalytics(team.id);
+
+    res.json({
+      success: true,
+      teamId: team.id,
+      analytics,
     });
   }
 );
