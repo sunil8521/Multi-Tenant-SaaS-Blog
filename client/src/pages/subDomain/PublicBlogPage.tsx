@@ -32,6 +32,7 @@ import {
 } from "../../state/api/postApi";
 import { useAppSelector } from "../../state/hook";
 import BookmarkButton from "@/components/custom/BookmarkButton";
+import { getImageUrl } from "@/lib/utils";
 
 function PublicBlogPage() {
   const [searchQuery, setSearchQuery] = useState("");
@@ -64,12 +65,6 @@ function PublicBlogPage() {
     }, 900);
     return () => clearTimeout(timer);
   }, [searchQuery]);
-
-  const handleBookmark = (postId: string) => {
-
-    console.log("Bookmark clicked for post:", postId);
-
-  }
 
   return (
     <div className="container mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -212,9 +207,9 @@ function PublicBlogPage() {
                           <div className="sm:w-48 aspect-video sm:aspect-square relative overflow-hidden">
                             <img
                               src={
-                                post.image ?
-                                `https://blogapp0x.s3.us-east-1.amazonaws.com/${post.image}` :
-                                "https://placehold.co/600x400?text=Image\n+Not+Found"
+                                post.image
+                                  ? getImageUrl(post.image)
+                                  : "https://placehold.co/600x400?text=Image\n+Not+Found"
                               }
                               alt={post.title}
                               className="w-full h-full object-cover hover:scale-105 transition-transform duration-300"
@@ -275,7 +270,10 @@ function PublicBlogPage() {
                                 <MessageCircle className="mr-1 h-4 w-4" />
                                 {post.commentCount}
                               </div>
-                              <BookmarkButton postId={post.id} isMarked={false} />
+                              <BookmarkButton
+                                postId={post.id}
+                                isMarked={Boolean(post.isBookmarked)}
+                              />
                             </div>
                           </div>
                         </div>

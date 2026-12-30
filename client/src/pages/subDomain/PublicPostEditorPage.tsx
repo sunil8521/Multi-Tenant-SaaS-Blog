@@ -32,18 +32,27 @@ import {
   Send,
   X
 } from "lucide-react";
-import { useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
+import { getImageUrl } from "@/lib/utils";
 
 import {
   useCreatePostMutation,
+  useGetMyEditablePostQuery,
   usePostImageMutation,
+  useUpdatePostMutation,
 } from "../../state/api/postApi";
 export default function PublicPostEditorPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const editSlug = searchParams.get("slug");
   const [postImage] = usePostImageMutation();
-  const [createPost, { isLoading:isPublishing }] = useCreatePostMutation();
+  const [createPost, { isLoading: isPublishing }] = useCreatePostMutation();
+  const [updatePost, { isLoading: isUpdating }] = useUpdatePostMutation();
+  const { data: editablePostData } = useGetMyEditablePostQuery(editSlug!, {
+    skip: !editSlug,
+  });
 
   const [tags, setTags] = useState<string[]>([]);
   const [isPreview, setIsPreview] = useState(false);
@@ -54,6 +63,16 @@ export default function PublicPostEditorPage() {
   const excerptRef = useRef<HTMLTextAreaElement | null>(null);
   const [loading, setLoading] = useState(false);
   const [uploadedFileKey, setUploadedFileKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    const post = editablePostData?.post;
+    if (!post) return;
+    if (titleRef.current) titleRef.current.value = post.title || "";
+    if (excerptRef.current) excerptRef.current.value = post.excerpt || "";
+    if (textareaRef.current) textareaRef.current.value = post.content || "";
+    setTags(post.tags || []);
+    setUploadedFileKey(post.image || null);
+  }, [editablePostData]);
 
   const handleAddTag = () => {
     if (!tagsRef.current) {
@@ -481,7 +500,7 @@ export default function PublicPostEditorPage() {
     if (type === "image") {
       if (!imageKey) return;
 
-      const url = `https://d1egxlljzt31im.cloudfront.net/${imageKey}`;
+      const url = getImageUrl(imageKey);
       const before = value.slice(0, start);
       const after = value.slice(end);
 
@@ -537,39 +556,42 @@ export default function PublicPostEditorPage() {
     }
   };
 
-  const handleSave = () => {
-    console.log("[v0] Saving post as draft");
-    // Save logic here
-  }; //TODO: handle to save as draft
+  const submitPost = async (isDraft: boolean) => {
+    const title = titleRef.current?.value.trim() || "";
+    const excerpt = excerptRef.current?.value.trim() || "";
+    const content = textareaRef.current?.value.trim() || "";
 
-  const handlePublish = async () => {
-    if (
-      textareaRef.current!.value.trim() === "" ||
-      titleRef.current!.value.trim() === "" ||
-      excerptRef.current!.value.trim() === "" ||
-      tags.length === 0
-    ) {
+    if (!title || !content || (!isDraft && (!excerpt || tags.length === 0))) {
       toast.error(
-        "Please fill in the Title, Short Description, Content, and add at least one Tag. Cover image is optional."
+        isDraft
+          ? "Please provide at least a Title and Content to save a draft."
+          : "Please fill in the Title, Short Description, Content, and add at least one Tag."
       );
       return;
     }
 
     const postData = {
-      title: titleRef.current!.value.trim(),
-      excerpt: excerptRef.current!.value.trim(),
-      content: textareaRef.current!.value.trim(),
+      title,
+      excerpt,
+      content,
       tags,
       coverImage: uploadedFileKey,
+      isDraft,
     };
+
     try {
-      const res = await createPost(postData).unwrap();
-      toast.success(res.message)
-      navigate("/my-posts")
-    } catch (err) {
-      console.log(err);
+      const res = editSlug
+        ? await updatePost({ slug: editSlug, data: postData }).unwrap()
+        : await createPost(postData).unwrap();
+      toast.success(res.message);
+      navigate(isDraft ? "/drafts" : "/my-posts");
+    } catch (err: any) {
+      toast.error(err?.data?.message || "Failed to save post");
     }
   };
+
+  const handleSave = () => submitPost(true);
+  const handlePublish = () => submitPost(false);
   return (
     <div className="container mx-auto px-4 sm:px-6 lg:px-8 py-8">
       <div className="max-w-4xl mx-auto">
@@ -603,19 +625,19 @@ export default function PublicPostEditorPage() {
               size="sm"
               className="flex-1 sm:flex-none"
               onClick={handleSave}
+              disabled={isPublishing || isUpdating}
             >
               <Save className="mr-2 h-4 w-4" />
               Save Draft
             </Button>
             <Button
-            
               size="sm"
               className="flex-1 sm:flex-none bg-linear-to-r from-blue-500 to-blue-600 text-white cursor-pointer"
               onClick={handlePublish}
-              disabled={isPublishing}
+              disabled={isPublishing || isUpdating}
             >
               <Send className="mr-2 h-4 w-4" />
-              Publish
+              {editSlug ? "Publish / Update" : "Publish"}
             </Button>
           </div>
         </div>
@@ -657,7 +679,7 @@ export default function PublicPostEditorPage() {
                     {/* Image Preview */}
                     <div className="w-[180px] h-[100px] border border-muted-foreground/30 rounded-md overflow-hidden">
                       <img
-                        src={`https://blogapp0x.s3.us-east-1.amazonaws.com/${uploadedFileKey}`}
+                        src={getImageUrl(uploadedFileKey)}
                         alt="Cover Preview"
                         className="w-full h-full object-cover"
                       />
@@ -873,7 +895,7 @@ export default function PublicPostEditorPage() {
                     {uploadedFileKey && (
                       <div className="aspect-video relative overflow-hidden rounded-lg">
                         <img
-                          src={`https://blogapp0x.s3.us-east-1.amazonaws.com/${uploadedFileKey}`}
+                          src={getImageUrl(uploadedFileKey)}
                           alt="Featured"
                           className="w-full h-full object-cover"
                         />

@@ -84,16 +84,14 @@ export default function TeamSignupForm({ className }: { className?: string }) {
         }
       );
       const data = await response.json();
+      if (!response.ok) {
+        toast.error(data.message || "Failed to create team");
+        return;
+      }
       toast.success(data.message);
-      const currentHost = window.location.hostname;
-      // const currentPort = window.location.port
-      //   ? `:${window.location.port}`
-      //   : "";
+      const currentHostWithPort = window.location.host;
       const protocol = window.location.protocol;
-      // const teamUrl = `${protocol}//${data.subdomain}.${currentHost}${currentPort}`;
-      const teamUrl = `${protocol}//${data.subdomain}.${currentHost}`;
-      console.log("Redirecting to:", teamUrl);
-      // Redirect to the new subdomain
+      const teamUrl = `${protocol}//${data.subdomain}.${currentHostWithPort}`;
       window.location.href = teamUrl;
     } catch (err) {
       console.log("Error creating team:", err);
@@ -211,12 +209,13 @@ export default function TeamSignupForm({ className }: { className?: string }) {
                       className="pl-20 pr-32"
                     />
                     <div className="pointer-events-none absolute inset-y-0 right-3 hidden items-center text-sm text-muted-foreground sm:flex">
-                      .sunilspace.me
+                      .{import.meta.env.VITE_BASE_DOMAIN || window.location.host}
                     </div>
                   </div>
                   <p className="text-xs text-muted-foreground sm:hidden">
-                    Your team URL will be https://
-                    {watch("subdomain") || "<your-team>"}.sunilspace.me
+                    Your team URL will be {window.location.protocol}//
+                    {watch("subdomain") || "<your-team>"}.
+                    {import.meta.env.VITE_BASE_DOMAIN || window.location.host}
                   </p>
                   <FieldError message={errors.subdomain?.message} />
                 </div>

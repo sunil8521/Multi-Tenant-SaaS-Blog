@@ -1,5 +1,4 @@
 import { createApi, fetchBaseQuery } from "@reduxjs/toolkit/query/react";
-import { Book } from "lucide-react";
 
 //------------------------------
 interface PostImageResponse {
@@ -17,8 +16,25 @@ interface CreatePostRequest {
   content: string;
   tags: string[];
   coverImage: string | null;
+  isDraft?: boolean;
 }
 interface CreatePostResponse {
+  success: boolean;
+  message: string;
+}
+
+interface UpdatePostRequest {
+  slug: string;
+  data: {
+    title?: string;
+    excerpt?: string;
+    content?: string;
+    tags?: string[];
+    coverImage?: string | null;
+    isDraft?: boolean;
+  };
+}
+interface UpdatePostResponse {
   success: boolean;
   message: string;
 }
@@ -40,6 +56,8 @@ export interface Post {
   readTime: string;
   publishedAt: string;
   featured: boolean;
+  isLiked?: boolean;
+  isBookmarked?: boolean;
   author: {
     id: string;
     fullName: string;
@@ -77,10 +95,25 @@ interface GetAllTagsResponse {
 interface GetSinglePostResponse extends Post {
   isLiked: boolean;
   isBookmarked: boolean;
+  viewCount: number;
 }
 interface GetSinglePostRequest {
   subDomain: string;
   slug: string;
+}
+
+interface EditablePostResponse {
+  success: boolean;
+  post: {
+    id: string;
+    title: string;
+    slug: string;
+    excerpt: string | null;
+    content: string;
+    image: string | null;
+    published: boolean;
+    tags: string[];
+  };
 }
 //------------------------------
 interface GetPostCommentsRequest {
@@ -93,6 +126,7 @@ interface CommentType {
   content: string;
   createdAt: string;
   author: {
+    id?: string;
     fullName: string;
     image: string | null;
   };
@@ -140,7 +174,6 @@ interface CreateCommentReplyResponse {
 interface GetReplyCommentsRequest {
   postId: string;
   commentId: string;
-
 }
 interface GetReplyCommentsResponse {
   success: boolean;
@@ -148,14 +181,22 @@ interface GetReplyCommentsResponse {
 }
 //------------------------------
 
-interface myPosts{
+export interface MyPostItem {
   id: string;
   title: string;
-  excerpt: string;
+  excerpt: string | null;
   slug: string;
   image: string | null;
+  published?: boolean;
+  publishedAt?: string | null;
+  readTime?: string | null;
   createdAt: string;
   updatedAt: string;
+  author?: {
+    id: string;
+    fullName: string;
+    image: string | null;
+  };
   _count: {
     likes: number;
     comments: number;
@@ -164,12 +205,69 @@ interface myPosts{
 interface GetMyPostResponse {
   success: boolean;
   message: string;
-  posts: myPosts[];
+  posts: MyPostItem[];
   pagination: {
     total: number;
     page: number;
     limit: number;
     totalPages: number;
+  };
+}
+
+export interface BookmarkItem {
+  id: string;
+  postId: string;
+  createdAt: string;
+  post: {
+    id: string;
+    title: string;
+    slug: string;
+    image: string | null;
+    excerpt: string | null;
+    createdAt: string;
+    author: {
+      fullName: string;
+      image: string | null;
+    };
+    tags: string[];
+  };
+}
+
+interface GetBookmarksResponse {
+  success: boolean;
+  bookmarks: BookmarkItem[];
+}
+
+interface GetDraftsResponse {
+  success: boolean;
+  drafts: MyPostItem[];
+}
+
+interface PublishDraftResponse {
+  success: boolean;
+  message: string;
+}
+
+interface DeletePostResponse {
+  success: boolean;
+  message: string;
+}
+
+interface PostViewAnalyticsResponse {
+  success: boolean;
+  postId: string;
+  analytics: {
+    totalViews: number;
+    viewsLast24h: number;
+    viewsLast7d: number;
+  };
+}
+
+interface TeamViewAnalyticsResponse {
+  success: boolean;
+  teamId: string;
+  analytics: {
+    totalTeamViews: number;
   };
 }
 
@@ -179,13 +277,15 @@ const postApi = createApi({
     baseUrl: import.meta.env.VITE_API_URL as string,
     credentials: "include",
   }),
- tagTypes: [
+  tagTypes: [
     "Posts",
     "SinglePost",
     "Tags",
     "Comments",
     "Replies",
-    "MyPosts"
+    "MyPosts",
+    "Bookmarks",
+    "Drafts",
   ],
   endpoints: (builder) => ({
     postImage: builder.mutation<PostImageResponse, PostImageRequest>({
@@ -201,10 +301,42 @@ const postApi = createApi({
         method: "POST",
         body: data,
       }),
-       invalidatesTags: [
+      invalidatesTags: [
         { type: "Posts", id: "LIST" },
-        { type: "MyPosts", id: "LIST" }
-      ]
+        { type: "MyPosts", id: "LIST" },
+        "Drafts",
+      ],
+    }),
+    updatePost: builder.mutation<UpdatePostResponse, UpdatePostRequest>({
+      query: ({ slug, data }) => ({
+        url: `/post/update/${slug}`,
+        method: "PUT",
+        body: data,
+      }),
+      invalidatesTags: (_r, _e, { slug }) => [
+        { type: "Posts", id: "LIST" },
+        { type: "MyPosts", id: "LIST" },
+        { type: "SinglePost", id: slug },
+        "Drafts",
+      ],
+    }),
+    deletePost: builder.mutation<DeletePostResponse, string>({
+      query: (slug) => ({
+        url: `/post/delete/${slug}`,
+        method: "DELETE",
+      }),
+      invalidatesTags: [
+        { type: "Posts", id: "LIST" },
+        { type: "MyPosts", id: "LIST" },
+        "Drafts",
+        "Bookmarks",
+      ],
+    }),
+    getMyEditablePost: builder.query<EditablePostResponse, string>({
+      query: (slug) => ({
+        url: `/post/my/${slug}`,
+        method: "GET",
+      }),
     }),
     getAllPost: builder.query<GetAllPostResponse, GetAllPostRequest>({
       query: ({ page, limit, subDomain, search, tag }) => {
@@ -222,32 +354,31 @@ const postApi = createApi({
           method: "GET",
         };
       },
-            providesTags: [{ type: "Posts", id: "LIST" }]
-
+      providesTags: [{ type: "Posts", id: "LIST" }],
     }),
     getSinglePost: builder.query<GetSinglePostResponse, GetSinglePostRequest>({
       query: ({ subDomain, slug }) => ({
         url: `/post/get/${subDomain}/${slug}`,
         method: "GET",
       }),
-            providesTags: (_r, _e, { slug }) => [{ type: "SinglePost", id: slug }]
-
+      providesTags: (_r, _e, { slug }) => [{ type: "SinglePost", id: slug }],
     }),
-
     getAllTags: builder.query<GetAllTagsResponse, GetAllTagsRequest>({
       query: ({ subDomain }) => ({
         url: `/post/get-tags/${subDomain}`,
         method: "GET",
       }),
-            providesTags: [{ type: "Tags", id: "LIST" }]
-
+      providesTags: [{ type: "Tags", id: "LIST" }],
     }),
-    getPostComments: builder.query<GetPostCommentsResponse,GetPostCommentsRequest>({
+    getPostComments: builder.query<
+      GetPostCommentsResponse,
+      GetPostCommentsRequest
+    >({
       query: ({ postId, page, limit }) => {
-           const data: QueryParams = {};
+        const data: QueryParams = {};
         if (page) data["page"] = page;
         if (limit) data["limit"] = limit;
-      
+
         const queryString = new URLSearchParams(
           data as Record<string, string>
         ).toString();
@@ -256,76 +387,154 @@ const postApi = createApi({
           method: "GET",
         };
       },
-       providesTags: (_r, _e, { postId }) => [
-        { type: "Comments", id: postId }
-      ]
+      providesTags: (_r, _e, { postId }) => [
+        { type: "Comments", id: postId },
+      ],
     }),
-    getCommentReplies: builder.query<GetReplyCommentsResponse,GetReplyCommentsRequest>({
+    getCommentReplies: builder.query<
+      GetReplyCommentsResponse,
+      GetReplyCommentsRequest
+    >({
       query: ({ postId, commentId }) => ({
         url: `/post/get-replies/${postId}/${commentId}`,
         method: "GET",
       }),
-       providesTags: (_r, _e, { commentId }) => [
-        { type: "Replies", id: commentId }
-      ]
+      providesTags: (_r, _e, { commentId }) => [
+        { type: "Replies", id: commentId },
+      ],
     }),
-
-    createPostComment: builder.mutation<CreatePostCommentResponse, CreatePostCommentRequest>({
-          query: ({ postId, data }) => ({
+    createPostComment: builder.mutation<
+      CreatePostCommentResponse,
+      CreatePostCommentRequest
+    >({
+      query: ({ postId, data }) => ({
         url: `/post/add-comments/${postId}`,
         method: "POST",
         body: data,
       }),
-       invalidatesTags: (_r, _e, { postId }) => [
-        { type: "Comments", id: postId }
-      ]
+      invalidatesTags: (_r, _e, { postId }) => [
+        { type: "Comments", id: postId },
+      ],
     }),
-    createCommentReply: builder.mutation<CreateCommentReplyResponse, CreateCommentReplyRequest>({
+    createCommentReply: builder.mutation<
+      CreateCommentReplyResponse,
+      CreateCommentReplyRequest
+    >({
       query: ({ postId, commentId, data }) => ({
         url: `/post/add-replies/${postId}/${commentId}`,
         method: "POST",
-        body: data
+        body: data,
       }),
-       invalidatesTags: (_r, _e, { commentId }) => [
-        { type: "Replies", id: commentId }
-      ]
-     }),
-     GetMyPost: builder.query<GetMyPostResponse, void>({
+      invalidatesTags: (_r, _e, { commentId }) => [
+        { type: "Replies", id: commentId },
+      ],
+    }),
+    deleteComment: builder.mutation<
+      { success: boolean; message: string },
+      { commentId: string; postId: string }
+    >({
+      query: ({ commentId }) => ({
+        url: `/post/comment/${commentId}`,
+        method: "DELETE",
+      }),
+      invalidatesTags: (_r, _e, { postId }) => [
+        { type: "Comments", id: postId },
+      ],
+    }),
+    GetMyPost: builder.query<GetMyPostResponse, void>({
       query: () => ({
         url: `/post/get-my`,
         method: "GET",
       }),
-            providesTags: [{ type: "MyPosts", id: "LIST" }]
-
-     }),
-     BookmarkPost: builder.mutation<{ bookmarked: boolean; message: string }, { postId: string }>({
+      providesTags: [{ type: "MyPosts", id: "LIST" }],
+    }),
+    getBookmarks: builder.query<GetBookmarksResponse, void>({
+      query: () => ({
+        url: `/post/bookmarks`,
+        method: "GET",
+      }),
+      providesTags: ["Bookmarks"],
+    }),
+    getMyDrafts: builder.query<GetDraftsResponse, void>({
+      query: () => ({
+        url: `/post/drafts`,
+        method: "GET",
+      }),
+      providesTags: ["Drafts"],
+    }),
+    publishDraft: builder.mutation<PublishDraftResponse, string>({
+      query: (slug) => ({
+        url: `/post/publish-draft/${slug}`,
+        method: "POST",
+      }),
+      invalidatesTags: [
+        "Drafts",
+        { type: "Posts", id: "LIST" },
+        { type: "MyPosts", id: "LIST" },
+      ],
+    }),
+    BookmarkPost: builder.mutation<
+      { bookmarked: boolean; message: string },
+      { postId: string }
+    >({
       query: ({ postId }) => ({
         url: `/post/bookmark-post`,
         method: "POST",
         body: { postId },
       }),
-      //  invalidatesTags: (_r, _e, { postId }) => [
-      //   { type: "SinglePost", id: postId }
-      // ]
-     }),
-     
-
-
-
+      invalidatesTags: ["Bookmarks", { type: "Posts", id: "LIST" }],
+    }),
+    LikePost: builder.mutation<
+      { liked: boolean; message: string },
+      { postId: string; slug?: string }
+    >({
+      query: ({ postId }) => ({
+        url: `/post/like-post`,
+        method: "POST",
+        body: { postId },
+      }),
+      invalidatesTags: (_r, _e, { slug }) => [
+        { type: "Posts", id: "LIST" },
+        ...(slug ? [{ type: "SinglePost" as const, id: slug }] : []),
+      ],
+    }),
+    getPostViewAnalytics: builder.query<PostViewAnalyticsResponse, string>({
+      query: (postId) => ({
+        url: `/post/analytics/post/${postId}`,
+        method: "GET",
+      }),
+    }),
+    getTeamViewAnalytics: builder.query<TeamViewAnalyticsResponse, string>({
+      query: (subDomain) => ({
+        url: `/post/analytics/team/${subDomain}`,
+        method: "GET",
+      }),
+    }),
   }),
 });
 
 export const {
   usePostImageMutation,
   useCreatePostMutation,
+  useUpdatePostMutation,
+  useDeletePostMutation,
+  useLazyGetMyEditablePostQuery,
+  useGetMyEditablePostQuery,
   useGetAllPostQuery,
   useGetAllTagsQuery,
   useGetSinglePostQuery,
   useGetPostCommentsQuery,
   useCreatePostCommentMutation,
   useCreateCommentReplyMutation,
+  useDeleteCommentMutation,
   useLazyGetCommentRepliesQuery,
   useGetMyPostQuery,
-  useBookmarkPostMutation
+  useGetBookmarksQuery,
+  useGetMyDraftsQuery,
+  usePublishDraftMutation,
+  useBookmarkPostMutation,
+  useLikePostMutation,
+  useGetPostViewAnalyticsQuery,
+  useGetTeamViewAnalyticsQuery,
 } = postApi;
 export default postApi;

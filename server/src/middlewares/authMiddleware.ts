@@ -26,6 +26,42 @@ declare global {
     }
   }
 }
+
+function extractSubdomainFromHeader(headerValue?: string): string | null {
+  if (!headerValue) return null;
+  try {
+    const url = new URL(headerValue);
+    const hostParts = url.hostname.split(".");
+    if (url.hostname.endsWith(".localhost") && hostParts.length >= 2) {
+      return hostParts[0] || null;
+    }
+    if (hostParts.length > 2) {
+      return hostParts[0] || null;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export const optionalAuthMiddleware = async (
+  req: Request,
+  _res: Response,
+  next: NextFunction
+) => {
+  try {
+    const session = await auth.api.getSession({
+      headers: fromNodeHeaders(req.headers),
+    });
+    if (session?.user) {
+      req.user = session.user;
+    }
+  } catch {
+    // Public routes proceed even if session lookup fails
+  }
+  next();
+};
+
 export const authMiddleware = TryCatch(
   async (req: Request, res: Response, next: NextFunction) => {
     // 1️⃣ Get BetterAuth session
@@ -40,23 +76,9 @@ export const authMiddleware = TryCatch(
     const user = session.user;
     const email = user.email;
 
-    // 3️⃣ Extract subdomain from Origin header
-    const origin = req.headers.origin || "";
-    let subdomain: string | null | undefined = null;
-
-    if (origin) {
-      try {
-        const url = new URL(origin);
-        const hostParts = url.hostname.split(".");
-        // blogapp.tech => no subdomain
-        // hulhal.blogapp.tech => "hulhal"
-        if (hostParts.length > 2) {
-          subdomain = hostParts[0];
-        }
-      } catch {
-        return next(new ErrorHandler(400, "Invalid Origin header"));
-      }
-    }
+    // 3️⃣ Extract subdomain from Origin (or Referer fallback)
+    const origin = req.headers.origin || req.headers.referer || "";
+    const subdomain = extractSubdomainFromHeader(origin);
 
     if (!subdomain) {
       return next(new ErrorHandler(400, "Missing or invalid subdomain"));
@@ -82,12 +104,10 @@ export const authMiddleware = TryCatch(
     }
 
     // 5️⃣ Attach info for later use
-
     req.user = user;
     req.role = membership.role;
     req.teamId = membership.teamId;
     req.teamName = membership.team.name;
-
     req.subdomain = subdomain;
 
     next();

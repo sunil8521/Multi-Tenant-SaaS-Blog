@@ -4,13 +4,24 @@ import ErrorHandler from "../utils/errorHandler.js";
 import prisma from "../db/client.js";
 import { generateInviteCode } from "../utils/inviteCodeGeneratae.js";
 import { sendEmailJob } from "../utils/jobs/email/queue.js";
-import { userInviteTemplate } from "../utils/constants.js";
+import {
+  userInviteTemplate,
+  teamMemberWelcomeTemplate,
+} from "../utils/constants.js";
 import { auth } from "../lib/auth.js";
-import { teamMemberWelcomeTemplate } from "../utils/constants.js";
+
 const ctx = await auth.$context;
 
+function buildTeamBaseUrl(subdomain: string): string {
+  const protocol = process.env.CLIENT_PROTOCOL || "http";
+  const baseDomain = process.env.CLIENT_DOMAIN || "blog.com";
+  const host =
+    process.env.NODE_ENV === "PRODUCTION" ? baseDomain : `${baseDomain}:5173`;
+  return `${protocol}://${subdomain}.${host}`;
+}
+
 export const getUserProfile = TryCatch(
-  async (req: Request, res: Response, next: NextFunction) => {
+  async (req: Request, res: Response, _next: NextFunction) => {
     res
       .status(200)
       .json({ success: true, data: { ...req.user, role: req.role } });
@@ -19,7 +30,7 @@ export const getUserProfile = TryCatch(
 
 export const inviteUserToTeam = TryCatch(
   async (req: Request, res: Response, next: NextFunction) => {
-    const { email, role, message } = req.body;
+    const { email, role } = req.body;
     const HOUR_48 = 48 * 60 * 60 * 1000;
 
     if (!email || !role) {
@@ -43,7 +54,6 @@ export const inviteUserToTeam = TryCatch(
       }
     }
 
-    // // Check if the user is already a member of the team
     const existingUser = await prisma.user.findUnique({ where: { email } });
     if (existingUser) {
       const isMember = await prisma.teamMember.findFirst({
@@ -59,10 +69,9 @@ export const inviteUserToTeam = TryCatch(
       }
     }
 
-    // Create a new team invitation
     const code = generateInviteCode();
 
-    const invitation = await prisma.invite.create({
+    await prisma.invite.create({
       data: {
         email,
         token: code,
@@ -72,14 +81,11 @@ export const inviteUserToTeam = TryCatch(
       },
     });
 
+    const inviteLink = `${buildTeamBaseUrl(req.subdomain!)}/join?c=${code}`;
     await sendEmailJob({
       to: email,
       subject: "You're invited to join a team!",
-      html: userInviteTemplate(
-        req.teamName!,
-        req.subdomain!,
-        `http://${req.subdomain!}.blogapp.tech:5173/join?c=${code}`
-      ),
+      html: userInviteTemplate(req.teamName!, req.subdomain!, inviteLink),
     });
 
     res
@@ -92,12 +98,10 @@ export const verifyInviteToken = TryCatch(
   async (req: Request, res: Response, next: NextFunction) => {
     const { token } = req.body as { token?: string };
 
-    // 1️⃣ Validate token presence
     if (!token) {
       return next(new ErrorHandler(400, "Invite token is required"));
     }
 
-    // 2️⃣ Find invite
     const invite = await prisma.invite.findUnique({
       where: { token },
     });
@@ -106,19 +110,16 @@ export const verifyInviteToken = TryCatch(
       return next(new ErrorHandler(404, "Invalid or expired invite token"));
     }
 
-    // 3️⃣ Check expiration
     const HOUR_48 = 48 * 60 * 60 * 1000;
     const createdAt = new Date(invite.createdAt).getTime();
-    const now = Date.now();
-
-    if (now - createdAt > HOUR_48) {
+    if (Date.now() - createdAt > HOUR_48) {
       return next(new ErrorHandler(400, "Invite token has expired"));
     }
 
-    // 4️⃣ Check if user already exists
     const user = await prisma.user.findUnique({
       where: { email: invite.email },
     });
+
     if (user) {
       const member = await prisma.teamMember.findUnique({
         where: {
@@ -135,22 +136,6 @@ export const verifyInviteToken = TryCatch(
         );
       }
 
-      // 5️⃣ Response handling
-      if (!user) {
-        return res.status(200).json({
-          success: true,
-          signup: true,
-          message: "Valid token, proceed to signup",
-          data: {
-            id: invite.id,  
-            email: invite.email,
-            teamId: invite.teamId,
-            role: invite.role,
-          },
-        });
-      }
-
-      // User exists — direct them to join team
       return res.status(200).json({
         success: true,
         signup: false,
@@ -163,18 +148,30 @@ export const verifyInviteToken = TryCatch(
         },
       });
     }
+
+    return res.status(200).json({
+      success: true,
+      signup: true,
+      message: "Valid token, proceed to signup",
+      data: {
+        id: invite.id,
+        email: invite.email,
+        teamId: invite.teamId,
+        role: invite.role,
+      },
+    });
   }
 );
 
 export const JoinTeam = TryCatch(
   async (req: Request, res: Response, next: NextFunction) => {
-    const { email, teamId, role,inviteId } = req.body;
+    const { email, teamId, role, inviteId } = req.body;
     if (!email || !teamId || !role) {
       return next(
         new ErrorHandler(400, "Email, teamId, and role are required")
       );
     }
-    // get user id from email
+
     const user = await prisma.user.findUnique({
       where: { email },
       select: { id: true },
@@ -184,7 +181,6 @@ export const JoinTeam = TryCatch(
       return next(new ErrorHandler(404, "User not found"));
     }
 
-    // create team member entry
     await prisma.teamMember.create({
       data: {
         userId: user.id,
@@ -193,10 +189,13 @@ export const JoinTeam = TryCatch(
       },
     });
 
-    // delete invite
-    await prisma.invite.delete({
-      where: { id: inviteId  }});
-     return res.status(200).json({
+    if (inviteId) {
+      await prisma.invite.delete({
+        where: { id: inviteId },
+      });
+    }
+
+    return res.status(200).json({
       success: true,
       message: "User successfully joined the team",
     });
@@ -205,7 +204,8 @@ export const JoinTeam = TryCatch(
 
 export const SignupAndJoinTeam = TryCatch(
   async (req: Request, res: Response, next: NextFunction) => {
-    const { email, fullName, jobTitle, password, role, teamId,inviteId } = req.body;
+    const { email, fullName, jobTitle, password, role, teamId, inviteId } =
+      req.body;
     if (!email || !fullName || !password || !teamId || !role) {
       return next(new ErrorHandler(400, "Please provide all required fields"));
     }
@@ -215,12 +215,12 @@ export const SignupAndJoinTeam = TryCatch(
     }
     const hashedPass = await ctx.password.hash(password);
 
-    const result = await prisma.$transaction(async (tx) => {
+    await prisma.$transaction(async (tx) => {
       const userData = await tx.user.create({
         data: {
           fullName,
           email,
-          jobTitle: jobTitle,
+          jobTitle,
         },
       });
 
@@ -235,29 +235,34 @@ export const SignupAndJoinTeam = TryCatch(
 
       await tx.teamMember.create({
         data: {
-          teamId: teamId,
+          teamId,
           userId: userData.id,
-          role: role,
+          role,
         },
       });
 
       return { userData };
     });
-  await prisma.invite.delete({
-      where: { id: inviteId  }});
-    await sendEmailJob({
+
+    if (inviteId) {
+      await prisma.invite.delete({
+        where: { id: inviteId },
+      });
+    }
+
+    sendEmailJob({
       to: email,
-      subject: "Welcome to Our Team Management App!",
+      subject: "Welcome to TeamBlog!",
       html: teamMemberWelcomeTemplate(
         fullName,
         team.name,
-        `http://${team.subdomain}.sunilspace.me`
+        buildTeamBaseUrl(team.subdomain)
       ),
-    });
+    }).catch((err) => console.error("Email job enqueue failed", err));
 
     res.status(201).json({
       success: true,
-      message: `Sign-up successfully. please login to continue.`,
+      message: "Sign-up successfully. please login to continue.",
     });
   }
 );

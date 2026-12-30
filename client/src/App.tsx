@@ -167,10 +167,26 @@ function App() {
   useEffect(() => {
     const hostname = window.location.hostname;
     const parts = hostname.split(".");
-    const baseDomain = "sunilspace.me";
-    // const baseDomain = "blogapp.tech";
-    const isSubdomain = parts.length === 3 && hostname.endsWith(baseDomain);
-    const detectedSubdomain = isSubdomain ? parts[0] : null;
+    const configuredDomain = import.meta.env.VITE_BASE_DOMAIN as
+      | string
+      | undefined;
+
+    let detectedSubdomain: string | null = null;
+    if (configuredDomain && hostname.endsWith(configuredDomain)) {
+      const prefix = hostname.slice(0, -configuredDomain.length).replace(/\.$/, "");
+      if (prefix && !prefix.includes(".")) {
+        detectedSubdomain = prefix;
+      }
+    } else if (hostname.endsWith(".localhost") && parts.length === 2) {
+      detectedSubdomain = parts[0] || null;
+    } else {
+      const knownDomains = ["sunilspace.me", "blogapp.tech", "blog.com"];
+      const matched = knownDomains.find((d) => hostname.endsWith(d));
+      if (matched && parts.length === 3) {
+        detectedSubdomain = parts[0] || null;
+      }
+    }
+
     if (detectedSubdomain) {
       dispatch(setSubDomain(detectedSubdomain));
       fetch(

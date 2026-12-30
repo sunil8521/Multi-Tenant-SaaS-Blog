@@ -1,9 +1,34 @@
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import prisma from "../db/client.js";
-import errorHandler from "../utils/errorHandler.js";
 import { createAuthMiddleware, APIError } from "better-auth/api";
 import { checkUserTeamMembership } from "../utils/checkUserTeamMembership.js";
+
+const isProd = process.env.NODE_ENV === "PRODUCTION";
+const clientDomain =
+  process.env.CLIENT_DOMAIN || (isProd ? "sunilspace.me" : "blog.com");
+
+const googleConfigured = Boolean(
+  process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET
+);
+
+const devTrustedOrigins = [
+  `http://*.${clientDomain}:5173`,
+  `http://${clientDomain}:5173`,
+  "http://*.blog.com:5173",
+  "http://blog.com:5173",
+  "http://*.blogapp.tech:5173",
+  "http://blogapp.tech:5173",
+  "http://*.localhost:5173",
+  "http://localhost:5173",
+];
+
+const prodTrustedOrigins = [
+  `https://${clientDomain}`,
+  `https://*.${clientDomain}`,
+  "https://sunilspace.me",
+  "https://*.sunilspace.me",
+];
 
 export const auth = betterAuth({
   session: {
@@ -25,7 +50,7 @@ export const auth = betterAuth({
       }
       const url = new URL(origin);
       const hostname = url.hostname;
-      const subdomain = hostname.split(".")[0]?.toLowerCase(); // Extract subdomain from host header
+      const subdomain = hostname.split(".")[0]?.toLowerCase();
 
       if (!subdomain) {
         throw new APIError("BAD_REQUEST", {
@@ -33,7 +58,6 @@ export const auth = betterAuth({
             "Missing subdomain. Please try signing in from the application or contact support if the problem persists.",
         });
       }
-      // Check if user exists and is member of the team for this subdomain
       const userTeamMembership = await checkUserTeamMembership(
         email,
         subdomain
@@ -64,23 +88,23 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
   },
-  trustedOrigins:
-    process.env.NODE_ENV === "PRODUCTION"
-      ? [
-          "https://sunilspace.me", // For multi-tenant subdomains
-          "https://*.sunilspace.me", // Production subdomains
-        ]
-      : [
-          "http://*.blogapp.tech:5173", // Development subdomains with port
-          "http://blogapp.tech:5173", // Development subdomains with port
-        ],
+  ...(googleConfigured
+    ? {
+        socialProviders: {
+          google: {
+            clientId: process.env.GOOGLE_CLIENT_ID!,
+            clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
+          },
+        },
+      }
+    : {}),
+  trustedOrigins: Array.from(
+    new Set(isProd ? prodTrustedOrigins : devTrustedOrigins)
+  ),
   advanced: {
     crossSubDomainCookies: {
       enabled: true,
-      domain:
-        process.env.NODE_ENV === "PRODUCTION"
-          ? ".sunilspace.me"
-          : ".blogapp.tech",
+      domain: `.${clientDomain}`,
     },
   },
   database: prismaAdapter(prisma, {

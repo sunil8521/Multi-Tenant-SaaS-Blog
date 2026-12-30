@@ -1,58 +1,62 @@
-import { useState } from "react"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Card, CardContent } from "@/components/ui/card"
-import { Search, Edit, Trash2, Calendar, FileText } from "lucide-react"
-import { toast } from "sonner"
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Card, CardContent } from "@/components/ui/card";
+import { Search, Edit, Trash2, Calendar, FileText, Send } from "lucide-react";
+import { toast } from "sonner";
+import {
+  useGetMyDraftsQuery,
+  useDeletePostMutation,
+  usePublishDraftMutation,
+  type MyPostItem,
+} from "@/state/api/postApi";
+import { Link } from "react-router-dom";
+import Loading from "@/components/custom/Loading";
 
 export default function UserDraftsPage() {
-  const [searchQuery, setSearchQuery] = useState("")
-  const [drafts, setDrafts] = useState([
-    {
-      id: 1,
-      title: "Advanced CSS Grid Techniques",
-      excerpt: "Master CSS Grid with practical examples and use cases...",
-      lastSaved: "Today at 2:30 PM",
-      status: "draft",
-    },
-    {
-      id: 2,
-      title: "Building Real-time Applications",
-      excerpt: "Learn how to build real-time applications with WebSockets...",
-      lastSaved: "Yesterday at 5:15 PM",
-      status: "draft",
-    },
-    {
-      id: 3,
-      title: "Testing Best Practices",
-      excerpt: "Comprehensive guide to testing strategies and tools...",
-      lastSaved: "2 days ago",
-      status: "draft",
-    },
-  ])
+  const { data: draftsData, isLoading } = useGetMyDraftsQuery();
+  const [deletePost] = useDeletePostMutation();
+  const [publishDraft, { isLoading: isPublishing }] = usePublishDraftMutation();
 
+  const drafts = draftsData?.drafts || [];
+  const [searchQuery, setSearchQuery] = useState("");
   const filteredDrafts = drafts.filter(
-    (draft) =>
+    (draft: MyPostItem) =>
       draft.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      draft.excerpt.toLowerCase().includes(searchQuery.toLowerCase()),
-  )
+      (draft.excerpt || "").toLowerCase().includes(searchQuery.toLowerCase())
+  );
 
-  const handleDeleteDraft = (id: number) => {
-    setDrafts(drafts.filter((d) => d.id !== id))
-    toast.success("Draft deleted successfully")
-  }
+  const handlePublishDraft = async (slug: string) => {
+    try {
+      await publishDraft(slug).unwrap();
+      toast.success("Draft published successfully");
+    } catch {
+      toast.error("Failed to publish draft");
+    }
+  };
+
+  const handleDeleteDraft = async (slug: string) => {
+    try {
+      await deletePost(slug).unwrap();
+      toast.success("Draft deleted successfully");
+    } catch {
+      toast.error("Failed to delete draft");
+    }
+  };
 
   return (
-<div className="min-h-screen flex justify-center p-6">
-  <div className="w-full max-w-3xl space-y-6">
+    <div className="min-h-screen flex justify-center p-6">
+      <div className="w-full max-w-3xl space-y-6">
         {/* Header */}
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-3xl font-bold">My Drafts</h1>
-            <p className="text-muted-foreground">Continue editing your draft posts</p>
+            <p className="text-muted-foreground">
+              Continue editing your draft posts
+            </p>
           </div>
           <Button asChild>
-            <a href="/blog/write">Create New Draft</a>
+            <Link to="/write">Create New Draft</Link>
           </Button>
         </div>
 
@@ -67,11 +71,15 @@ export default function UserDraftsPage() {
           />
         </div>
 
-        {/* Drafts List */}
-        {filteredDrafts.length > 0 ? (
+        {isLoading ? (
+          <Loading message="Loading drafts..." />
+        ) : filteredDrafts.length > 0 ? (
           <div className="space-y-4">
-            {filteredDrafts.map((draft) => (
-              <Card key={draft.id} className="hover:shadow-md transition-shadow border-amber-200 dark:border-amber-800">
+            {filteredDrafts.map((draft: MyPostItem) => (
+              <Card
+                key={draft.id}
+                className="hover:shadow-md transition-shadow border-amber-200 dark:border-amber-800"
+              >
                 <CardContent className="pt-6">
                   <div className="flex items-start justify-between gap-4">
                     <div className="flex-1 space-y-2">
@@ -82,21 +90,34 @@ export default function UserDraftsPage() {
                           Draft
                         </span>
                       </div>
-                      <p className="text-sm text-muted-foreground">{draft.excerpt}</p>
+                      <p className="text-sm text-muted-foreground line-clamp-2">
+                        {draft.excerpt}
+                      </p>
                       <div className="flex items-center gap-1 pt-2 text-sm text-muted-foreground">
                         <Calendar className="h-4 w-4" />
-                        Last saved: {draft.lastSaved}
+                        Last saved:{" "}
+                        {new Date(draft.updatedAt).toLocaleString()}
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
-                      <Button variant="outline" size="sm">
-                        <Edit className="h-4 w-4 mr-2" />
-                        Continue Editing
+                      <Button variant="outline" size="sm" asChild>
+                        <Link to={`/write?slug=${draft.slug}`}>
+                          <Edit className="h-4 w-4 mr-2" />
+                          Edit
+                        </Link>
+                      </Button>
+                      <Button
+                        size="sm"
+                        disabled={isPublishing}
+                        onClick={() => handlePublishDraft(draft.slug)}
+                      >
+                        <Send className="h-4 w-4 mr-2" />
+                        Publish
                       </Button>
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => handleDeleteDraft(draft.id)}
+                        onClick={() => handleDeleteDraft(draft.slug)}
                         className="text-destructive hover:text-destructive"
                       >
                         <Trash2 className="h-4 w-4" />
@@ -112,14 +133,16 @@ export default function UserDraftsPage() {
             <CardContent className="pt-12 pb-12 text-center">
               <FileText className="h-12 w-12 text-muted-foreground mx-auto mb-4 opacity-50" />
               <h3 className="font-semibold mb-2">No drafts yet</h3>
-              <p className="text-muted-foreground mb-4">Start writing a new post and save it as a draft</p>
+              <p className="text-muted-foreground mb-4">
+                Start writing a new post and save it as a draft
+              </p>
               <Button asChild>
-                <a href="/blog/write">Create New Draft</a>
+                <Link to="/write">Create New Draft</Link>
               </Button>
             </CardContent>
           </Card>
         )}
       </div>
-      </div>
-  )
+    </div>
+  );
 }

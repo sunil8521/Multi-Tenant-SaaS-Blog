@@ -14,9 +14,10 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { LogOut, Menu, User as UserIcon, UserStar } from "lucide-react";
+import { Bookmark, FileText, LogOut, Menu, PenSquare, User as UserIcon, UserStar } from "lucide-react";
 import { Link, Outlet } from "react-router-dom";
 import { authClient } from "../lib/authClient";
+import { getImageUrl } from "../lib/utils";
 import { useAppDispatch, useAppSelector } from "../state/hook";
 import { removeUser } from "../state/slices/authSlice";
 function PublicLayout() {
@@ -41,7 +42,7 @@ function PublicLayout() {
           <div className="flex h-16 items-center justify-between">
             {/* Logo */}
             <Link to="/" className="flex items-center space-x-2">
-              <span className="font-bold text-xl">TeamLog</span>
+              <span className="font-bold text-xl">TeamBlog</span>
             </Link>
 
             {/* Desktop Navigation */}
@@ -58,6 +59,9 @@ function PublicLayout() {
               ) : (
                 <>
                   <Button variant="ghost" size="sm" asChild>
+                    <Link to="/write">Write</Link>
+                  </Button>
+                  <Button variant="ghost" size="sm" asChild>
                     <Link to="/my-posts">My Posts</Link>
                   </Button>
                   <DropdownMenu>
@@ -66,7 +70,7 @@ function PublicLayout() {
                         <Avatar className="h-10 w-10">
                           {user.image ? (
                             <AvatarImage
-                              src={`https://d1egxlljzt31im.cloudfront.net/${user.image}`}
+                              src={getImageUrl(user.image)}
                               alt={user.name || "User"}
                             />
                           ) : (
@@ -78,22 +82,51 @@ function PublicLayout() {
                       </div>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
+                      {isAdmin && (
+                        <DropdownMenuItem asChild>
+                          <Link
+                            to="/admin/dashboard"
+                            className="flex items-center space-x-2"
+                          >
+                            <UserStar className="h-4 w-4" />
+                            <span>Admin panel</span>
+                          </Link>
+                        </DropdownMenuItem>
+                      )}
                       <DropdownMenuItem asChild>
                         <Link
-                          to="/admin/dashboard"
+                          to="/write"
                           className="flex items-center space-x-2"
                         >
-                          <UserStar className="h-4 w-4" />
-                          <span>Admin panel</span>
+                          <PenSquare className="h-4 w-4" />
+                          <span>Write Post</span>
                         </Link>
                       </DropdownMenuItem>
                       <DropdownMenuItem asChild>
                         <Link
-                          to="/profile"
+                          to="/drafts"
+                          className="flex items-center space-x-2"
+                        >
+                          <FileText className="h-4 w-4" />
+                          <span>My Drafts</span>
+                        </Link>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem asChild>
+                        <Link
+                          to="/bookmarks"
+                          className="flex items-center space-x-2"
+                        >
+                          <Bookmark className="h-4 w-4" />
+                          <span>Bookmarks</span>
+                        </Link>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem asChild>
+                        <Link
+                          to="/my-posts"
                           className="flex items-center space-x-2"
                         >
                           <UserIcon className="h-4 w-4" />
-                          <span>Profile</span>
+                          <span>My Posts</span>
                         </Link>
                       </DropdownMenuItem>
                       <DropdownMenuItem
@@ -155,7 +188,7 @@ function PublicLayout() {
 
                     {isAdmin && (
                       <Link
-                        to="/admin"
+                        to="/admin/dashboard"
                         className="text-sm font-medium text-blue-600 border border-blue-600 rounded-md px-2 py-1 hover:bg-blue-600 hover:text-white transition-colors"
                       >
                         Admin Panel
@@ -172,10 +205,28 @@ function PublicLayout() {
                       ) : (
                         <div className="flex flex-col space-y-2">
                           <Link
-                            to="/profile"
+                            to="/write"
                             className="text-sm font-medium hover:text-blue-600 transition-colors"
                           >
-                            Profile
+                            Write Post
+                          </Link>
+                          <Link
+                            to="/my-posts"
+                            className="text-sm font-medium hover:text-blue-600 transition-colors"
+                          >
+                            My Posts
+                          </Link>
+                          <Link
+                            to="/drafts"
+                            className="text-sm font-medium hover:text-blue-600 transition-colors"
+                          >
+                            My Drafts
+                          </Link>
+                          <Link
+                            to="/bookmarks"
+                            className="text-sm font-medium hover:text-blue-600 transition-colors"
+                          >
+                            Bookmarks
                           </Link>
                           <Button
                             variant="destructive"
@@ -208,7 +259,7 @@ function PublicLayout() {
             <div className="space-y-4">
               <div className="flex items-center space-x-2">
                 <Link to="/" className="flex items-center space-x-2">
-                  <span className="font-bold text-xl">TeamLog</span>
+                  <span className="font-bold text-xl">TeamBlog</span>
                 </Link>
               </div>
               <p className="text-sm text-muted-foreground">
@@ -308,7 +359,7 @@ function PublicLayout() {
           </div>
 
           <div className="border-t mt-8 pt-8 text-center text-sm text-muted-foreground">
-            <p>&copy; 2024 TeamLog. All rights reserved.</p>
+            <p>&copy; 2024 TeamBlog. All rights reserved.</p>
           </div>
         </div>
       </footer>

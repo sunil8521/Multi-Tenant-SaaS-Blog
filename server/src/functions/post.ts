@@ -6,71 +6,85 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import slugify from "slugify";
 import { nanoid } from "nanoid";
-import { trackPostView, getPostViewCount, getPostAnalytics, getTeamAnalytics } from "../utils/dynamodb.js";
+import {
+  trackPostView,
+  getPostViewCount,
+  getPostAnalytics,
+  getTeamAnalytics,
+} from "../utils/dynamodb.js";
 
-const client = new S3Client({
+const s3Client = new S3Client({
   region: process.env.AWS_REGION!,
   credentials: {
     accessKeyId: process.env.AWS_ACCESS_KEY!,
     secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY!,
   },
 });
+
 const CreatePresignedUrl = async (key: string): Promise<string> => {
   const command = new PutObjectCommand({
     Bucket: process.env.S3_BUCKET_NAME!,
     Key: key,
     ContentType: "image/*",
   });
-  const url = await getSignedUrl(client, command, { expiresIn: 3600 });
-  return url;
+  return getSignedUrl(s3Client, command, { expiresIn: 3600 });
 };
 
 export const calculateReadTime = (content: string): string => {
-  const words = content.trim().split(/\s+/).length;
+  const words = content.trim().split(/\s+/).filter(Boolean).length;
   const wordsPerMinute = 200;
-  const minutes = Math.ceil(words / wordsPerMinute);
+  const minutes = Math.max(1, Math.ceil(words / wordsPerMinute));
   return `${minutes} min read`;
 };
 
-//  routes ----------------
-
+// ──────────────── Create Post (Published or Draft) ────────────────
 export const CreatePost = TryCatch(
   async (req: Request, res: Response, next: NextFunction) => {
-    const { title, excerpt, content, tags, coverImage } = req.body;
+    const { title, excerpt, content, tags = [], coverImage, isDraft } = req.body as {
+      title?: string;
+      excerpt?: string;
+      content?: string;
+      tags?: string[];
+      coverImage?: string | null;
+      isDraft?: boolean;
+    };
 
-    const slug = slugify.default(title, { lower: true, strict: true });
+    if (!title?.trim() || !content?.trim()) {
+      return next(new ErrorHandler(400, "Title and content are required"));
+    }
+
+    const slug = slugify.default(title, { lower: true, strict: true }) || "post";
     const uniqueId = nanoid(6);
     const uniqueSlug = `${slug}-${uniqueId}`;
 
-    const teamId = req.teamId;
-
-    //create post
-    await prisma.$transaction(async (tx) => {
-      const newPost = await tx.post.create({
+    const newPost = await prisma.$transaction(async (tx) => {
+      const created = await tx.post.create({
         data: {
-          title,
-          excerpt,
-          content,
+          title: title.trim(),
+          excerpt: excerpt?.trim() || null,
+          content: content.trim(),
           slug: uniqueSlug,
           authorId: req.user!.id,
           teamId: req.teamId!,
           readTime: calculateReadTime(content),
-          publishedAt: new Date(),
-          published: true,
-          image: coverImage,
+          publishedAt: isDraft ? null : new Date(),
+          published: !isDraft,
+          image: coverImage || null,
         },
       });
 
       for (const tagName of tags) {
+        const cleanTag = tagName.trim();
+        if (!cleanTag) continue;
         const tag = await tx.tag.upsert({
           where: {
-            name_teamId: { name: tagName, teamId: req.teamId! },
+            name_teamId: { name: cleanTag, teamId: req.teamId! },
           },
           update: {
-            usageCount: { increment: 1 }, // 👈 increase popularity
+            usageCount: { increment: 1 },
           },
           create: {
-            name: tagName,
+            name: cleanTag,
             teamId: req.teamId!,
             usageCount: 1,
           },
@@ -78,27 +92,28 @@ export const CreatePost = TryCatch(
 
         await tx.postOnTag.create({
           data: {
-            postId: newPost.id,
+            postId: created.id,
             tagId: tag.id,
           },
         });
       }
 
-      return newPost;
+      return created;
     });
-
-    //connect or create tags
 
     res.status(201).json({
       success: true,
-      message: "Post created successfully",
+      message: isDraft ? "Draft saved successfully" : "Post created successfully",
+      post: newPost,
     });
   }
 );
 
+// ──────────────── Public Feed (with optional user liked/bookmarked status) ────────────────
 export const GetAllPost = TryCatch(
   async (req: Request, res: Response, next: NextFunction) => {
     const subDomain = req.params.subDomain as string;
+    const userId = req.user?.id;
     const {
       page = 1,
       limit = 10,
@@ -112,7 +127,6 @@ export const GetAllPost = TryCatch(
     };
     const skip = (Number(page) - 1) * Number(limit);
 
-    // 1️⃣ Find Team by subDomain
     const team = await prisma.team.findUnique({
       where: { subdomain: subDomain },
       select: { id: true },
@@ -165,7 +179,6 @@ export const GetAllPost = TryCatch(
               email: true,
             },
           },
-        
           _count: {
             select: {
               comments: true,
@@ -177,10 +190,15 @@ export const GetAllPost = TryCatch(
               tag: { select: { name: true } },
             },
           },
+          likes: userId ? { where: { userId }, select: { id: true } } : false,
+          bookmarks: userId
+            ? { where: { userId }, select: { id: true } }
+            : false,
         },
       }),
       prisma.post.count({ where: filters }),
     ]);
+
     res.json({
       success: true,
       pagination: {
@@ -189,12 +207,28 @@ export const GetAllPost = TryCatch(
         limit: Number(limit),
         totalPages: Math.ceil(total / Number(limit)),
       },
-      posts: posts.map((post) => ({
-        ...post,
-        commentCount: post._count.comments,
-        likeCount: post._count.likes,
-        tags: post.tags.map((t) => t.tag.name),
-      })),
+      posts: posts.map((post) => {
+        const isLiked = Array.isArray(post.likes) && post.likes.length > 0;
+        const isBookmarked =
+          Array.isArray(post.bookmarks) && post.bookmarks.length > 0;
+        return {
+          id: post.id,
+          title: post.title,
+          slug: post.slug,
+          excerpt: post.excerpt,
+          image: post.image,
+          readTime: post.readTime,
+          publishedAt: post.publishedAt,
+          featured: post.featured,
+          content: post.content,
+          author: post.author,
+          isLiked,
+          isBookmarked,
+          commentCount: post._count.comments,
+          likeCount: post._count.likes,
+          tags: post.tags.map((t) => t.tag.name),
+        };
+      }),
     });
   }
 );
@@ -202,7 +236,6 @@ export const GetAllPost = TryCatch(
 export const GetAllTags = TryCatch(
   async (req: Request, res: Response, next: NextFunction) => {
     const subDomain = req.params.subDomain as string;
-    // 1️⃣ Find Team by subDomain
     const team = await prisma.team.findUnique({
       where: { subdomain: subDomain },
       select: { id: true },
@@ -217,9 +250,9 @@ export const GetAllTags = TryCatch(
         usageCount: true,
       },
     });
-    const trendingTags = tags
-      .sort((a, b) => b.usageCount - a.usageCount) // Sort descending by usageCount
-      .slice(0, 7); // Take top 7
+    const trendingTags = [...tags]
+      .sort((a, b) => b.usageCount - a.usageCount)
+      .slice(0, 7);
 
     res.json({
       success: true,
@@ -229,6 +262,7 @@ export const GetAllTags = TryCatch(
   }
 );
 
+// ──────────────── Single Post View + DynamoDB View Tracking ────────────────
 export const GetPost = TryCatch(
   async (req: Request, res: Response, next: NextFunction) => {
     const subDomain = req.params.subDomain as string;
@@ -239,6 +273,7 @@ export const GetPost = TryCatch(
       select: { id: true },
     });
     if (!team) return next(new ErrorHandler(404, "Team not found"));
+
     const post = await prisma.post.findFirst({
       where: { slug, teamId: team.id, published: true },
       select: {
@@ -257,7 +292,6 @@ export const GetPost = TryCatch(
             email: true,
           },
         },
-
         _count: {
           select: {
             comments: true,
@@ -270,27 +304,28 @@ export const GetPost = TryCatch(
           },
         },
         likes: userId ? { where: { userId }, select: { id: true } } : false,
-
-        bookmarks: userId ? { where: { userId }, select: { id: true } } : false,
+        bookmarks: userId
+          ? { where: { userId }, select: { id: true } }
+          : false,
       },
     });
     if (!post) return next(new ErrorHandler(404, "Post not found"));
 
-    // 🔥 Track post view in DynamoDB (fire-and-forget)
+    // Track post view in DynamoDB (fire-and-forget)
     trackPostView({
       postId: post.id,
       teamId: team.id,
-      viewerIp: req.ip || (req.headers["x-forwarded-for"] as string) || undefined,
+      viewerIp:
+        req.ip || (req.headers["x-forwarded-for"] as string) || undefined,
       userAgent: req.headers["user-agent"] || undefined,
-    }).catch(() => {}); // silently ignore analytics errors
+    }).catch(() => {});
 
-    // Get view count from DynamoDB
     const viewCount = await getPostViewCount(post.id);
 
     const response = {
       ...post,
-      isLiked: post.likes?.length > 0,
-      isBookmarked: post.bookmarks?.length > 0,
+      isLiked: Array.isArray(post.likes) && post.likes.length > 0,
+      isBookmarked: Array.isArray(post.bookmarks) && post.bookmarks.length > 0,
       viewCount,
       commentCount: post._count.comments,
       likeCount: post._count.likes,
@@ -304,14 +339,11 @@ export const GetPost = TryCatch(
   }
 );
 
-// GET /posts/:postId/comments?page=1&limit=20
+// ──────────────── Comments ────────────────
 export const GetPostComments = TryCatch(
-  async (req: Request, res: Response, next: NextFunction) => {
+  async (req: Request, res: Response, _next: NextFunction) => {
     const postId = req.params.postId as string;
     const { page = 1, limit = 20 } = req.query;
-
-    console.log("Fetching comments for postId:", postId);
-
     const skip = (Number(page) - 1) * Number(limit);
 
     const [comments, total] = await Promise.all([
@@ -324,7 +356,7 @@ export const GetPostComments = TryCatch(
           id: true,
           content: true,
           createdAt: true,
-          author: { select: { fullName: true, image: true } },
+          author: { select: { id: true, fullName: true, image: true } },
           _count: { select: { replies: true } },
         },
       }),
@@ -344,21 +376,20 @@ export const GetPostComments = TryCatch(
     });
   }
 );
+
 export const GetReplyComments = TryCatch(
   async (req: Request, res: Response, next: NextFunction) => {
     const postId = req.params.postId as string;
     const commentId = req.params.commentId as string;
 
-    // Required fields check
     if (!postId || !commentId) {
       return next(
         new ErrorHandler(400, "Post ID and Comment ID are required.")
       );
     }
 
-    // Check parent comment exists
     const parentComment = await prisma.comment.findUnique({
-      where: { id: commentId as string },
+      where: { id: commentId },
     });
 
     if (!parentComment) {
@@ -368,7 +399,6 @@ export const GetReplyComments = TryCatch(
       });
     }
 
-    // Fetch replies
     const replies = await prisma.comment.findMany({
       where: {
         postId,
@@ -386,7 +416,6 @@ export const GetReplyComments = TryCatch(
           },
         },
       },
-
       orderBy: {
         createdAt: "asc",
       },
@@ -417,17 +446,11 @@ export const CreatePostComment = TryCatch(
       );
     }
 
-    // Create top-level comment
-    const comment = await prisma.comment.create({
+    await prisma.comment.create({
       data: {
-        content,
-        postId: postId as string,
+        content: content.trim(),
+        postId,
         authorId,
-      },
-      include: {
-        author: {
-          select: { id: true, fullName: true, image: true },
-        },
       },
     });
 
@@ -436,7 +459,7 @@ export const CreatePostComment = TryCatch(
       message: "Comment added successfully.",
     });
   }
-); // add comment to a post
+);
 
 export const CreatePostReply = TryCatch(
   async (req: Request, res: Response, next: NextFunction) => {
@@ -456,7 +479,6 @@ export const CreatePostReply = TryCatch(
       );
     }
 
-    // Validate parent comment
     const parentComment = await prisma.comment.findUnique({
       where: { id: commentId },
     });
@@ -467,16 +489,12 @@ export const CreatePostReply = TryCatch(
         .json({ message: "The comment you're replying to no longer exists." });
     }
 
-    const reply = await prisma.comment.create({
+    await prisma.comment.create({
       data: {
         content: content.trim(),
-        postId: postId as string,
+        postId,
         authorId,
         parentId: commentId,
-      },
-      include: {
-        author: { select: { id: true, fullName: true, image: true } },
-        parent: { select: { id: true, content: true } },
       },
     });
 
@@ -485,7 +503,90 @@ export const CreatePostReply = TryCatch(
       message: "Reply added successfully.",
     });
   }
-); // add reply to a comment
+);
+
+export const DeleteComment = TryCatch(
+  async (req: Request, res: Response, next: NextFunction) => {
+    const commentId = req.params.commentId as string;
+    const userId = req.user?.id;
+
+    if (!commentId || !userId) {
+      return next(new ErrorHandler(400, "Missing required fields"));
+    }
+
+    const comment = await prisma.comment.findUnique({
+      where: { id: commentId },
+    });
+
+    if (!comment) {
+      return next(new ErrorHandler(404, "Comment not found"));
+    }
+
+    if (comment.authorId !== userId && req.role !== "ADMIN") {
+      return next(
+        new ErrorHandler(403, "Not authorized to delete this comment")
+      );
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.comment.deleteMany({ where: { parentId: commentId } });
+      await tx.comment.delete({ where: { id: commentId } });
+    });
+
+    res.status(200).json({
+      success: true,
+      message: "Comment deleted successfully",
+    });
+  }
+);
+
+// ──────────────── Author Post & Draft Management ────────────────
+export const GetMyEditablePost = TryCatch(
+  async (req: Request, res: Response, next: NextFunction) => {
+    const slug = req.params.slug as string;
+    const userId = req.user?.id;
+    const teamId = req.teamId;
+
+    if (!slug || !userId || !teamId) {
+      return next(new ErrorHandler(400, "Missing required parameters"));
+    }
+
+    const post = await prisma.post.findFirst({
+      where: { slug, teamId },
+      select: {
+        id: true,
+        title: true,
+        slug: true,
+        excerpt: true,
+        content: true,
+        image: true,
+        published: true,
+        authorId: true,
+        tags: {
+          select: {
+            tag: { select: { name: true } },
+          },
+        },
+      },
+    });
+
+    if (!post) {
+      return next(new ErrorHandler(404, "Post not found"));
+    }
+
+    if (post.authorId !== userId && req.role !== "ADMIN") {
+      return next(new ErrorHandler(403, "Not authorized to edit this post"));
+    }
+
+    res.status(200).json({
+      success: true,
+      post: {
+        ...post,
+        tags: post.tags.map((t) => t.tag.name),
+      },
+    });
+  }
+);
 
 export const UpdateMyPost = TryCatch(
   async (req: Request, res: Response, next: NextFunction) => {
@@ -493,80 +594,129 @@ export const UpdateMyPost = TryCatch(
     const userId = req.user?.id;
     const teamId = req.teamId;
 
-    const { title, content, image, tags } = req.body; // tags = string[]
+    const { title, excerpt, content, coverImage, image, tags, isDraft } =
+      req.body as {
+        title?: string;
+        excerpt?: string;
+        content?: string;
+        coverImage?: string | null;
+        image?: string | null;
+        tags?: string[];
+        isDraft?: boolean;
+      };
 
     if (!slug) {
       return next(new ErrorHandler(400, "Slug is required"));
     }
 
-    // 1. Get post
     const post = await prisma.post.findFirst({
-      where: { slug: slug as string, teamId: teamId! },
+      where: { slug, teamId: teamId! },
     });
 
     if (!post) {
       return next(new ErrorHandler(404, "Post not found in your team"));
     }
 
-    // 2. Authorization check
-    if (post.authorId !== userId) {
+    if (post.authorId !== userId && req.role !== "ADMIN") {
       return next(new ErrorHandler(403, "Not authorized to update this post"));
     }
 
-    // 3. If title changed, generate new slug (optional)
     let newSlug = post.slug;
-    if (title && title !== post.title) {
-      newSlug = title
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/(^-|-$)+/g, "");
-
-      // ensure unique slug inside team
+    if (title && title.trim() !== post.title) {
+      const candidate =
+        slugify.default(title, { lower: true, strict: true }) || "post";
       const slugExists = await prisma.post.findFirst({
-        where: { slug: newSlug, teamId: teamId!, NOT: { id: post.id } },
+        where: { slug: candidate, teamId: teamId!, NOT: { id: post.id } },
       });
-      if (slugExists) {
-        return next(
-          new ErrorHandler(409, "A post with this title already exists")
-        );
+      newSlug = slugExists ? `${candidate}-${nanoid(6)}` : candidate;
+    }
+
+    const resolvedImage =
+      coverImage !== undefined ? coverImage : image !== undefined ? image : undefined;
+
+    const updateData: {
+      title?: string;
+      slug: string;
+      excerpt?: string | null;
+      content?: string;
+      readTime?: string;
+      image?: string | null;
+      published?: boolean;
+      publishedAt?: Date | null;
+      updatedAt: Date;
+    } = {
+      slug: newSlug,
+      updatedAt: new Date(),
+    };
+
+    if (title !== undefined) updateData.title = title.trim();
+    if (excerpt !== undefined) updateData.excerpt = excerpt.trim();
+    if (content !== undefined) {
+      updateData.content = content.trim();
+      updateData.readTime = calculateReadTime(content);
+    }
+    if (resolvedImage !== undefined) updateData.image = resolvedImage;
+    if (typeof isDraft === "boolean") {
+      updateData.published = !isDraft;
+      if (!isDraft && !post.publishedAt) {
+        updateData.publishedAt = new Date();
+      } else if (isDraft) {
+        updateData.publishedAt = null;
       }
     }
 
-    // 4. Update post
-    const updatedPost = await prisma.post.update({
-      where: { id: post.id },
-      data: {
-        title,
-        slug: newSlug,
-        content,
-        image,
-        updatedAt: new Date(),
-      },
-    });
-
-    // 5. Update tags if provided
-    if (tags && Array.isArray(tags)) {
-      await prisma.postOnTag.deleteMany({ where: { postId: post.id } });
-
-      await prisma.postOnTag.createMany({
-        data: tags.map((t: string) => ({
-          postId: post.id,
-          tagId: t, // you should validate tags exist or create on fly
-        })),
+    const updatedPost = await prisma.$transaction(async (tx) => {
+      const saved = await tx.post.update({
+        where: { id: post.id },
+        data: updateData,
       });
-    }
+
+      if (tags && Array.isArray(tags)) {
+        await tx.postOnTag.deleteMany({ where: { postId: post.id } });
+
+        for (const tagName of tags) {
+          const cleanTag = tagName.trim();
+          if (!cleanTag) continue;
+          const tag = await tx.tag.upsert({
+            where: {
+              name_teamId: { name: cleanTag, teamId: teamId! },
+            },
+            update: {
+              usageCount: { increment: 1 },
+            },
+            create: {
+              name: cleanTag,
+              teamId: teamId!,
+              usageCount: 1,
+            },
+          });
+
+          await tx.postOnTag.create({
+            data: {
+              postId: post.id,
+              tagId: tag.id,
+            },
+          });
+        }
+      }
+
+      return saved;
+    });
 
     return res.status(200).json({
       success: true,
-      message: "Post updated successfully",
+      message:
+        isDraft === true
+          ? "Draft updated successfully"
+          : "Post updated successfully",
       data: updatedPost,
     });
   }
-); //TODO: improve tag handling
+);
 
 export const GetMyPost = TryCatch(
   async (req: Request, res: Response, next: NextFunction) => {
-    const userId = req.user?.id; // user from auth middleware
+    const userId = req.user?.id;
     const teamId = req.teamId;
     const page = Number(req.query.page) || 1;
     const limit = Number(req.query.limit) || 10;
@@ -578,11 +728,11 @@ export const GetMyPost = TryCatch(
       );
     }
 
-    // ✅ fetch only posts created by current user
     const posts = await prisma.post.findMany({
       where: {
         authorId: userId,
         teamId,
+        published: true,
       },
       select: {
         id: true,
@@ -590,8 +740,14 @@ export const GetMyPost = TryCatch(
         slug: true,
         image: true,
         excerpt: true,
+        published: true,
+        publishedAt: true,
+        readTime: true,
         createdAt: true,
         updatedAt: true,
+        author: {
+          select: { id: true, fullName: true, image: true },
+        },
         _count: {
           select: { comments: true, likes: true },
         },
@@ -602,7 +758,7 @@ export const GetMyPost = TryCatch(
     });
 
     const total = await prisma.post.count({
-      where: { authorId: userId, teamId },
+      where: { authorId: userId, teamId, published: true },
     });
 
     return res.status(200).json({
@@ -619,22 +775,112 @@ export const GetMyPost = TryCatch(
   }
 );
 
+export const GetMyDrafts = TryCatch(
+  async (req: Request, res: Response, next: NextFunction) => {
+    const userId = req.user?.id;
+    const teamId = req.teamId;
+    const page = Number(req.query.page) || 1;
+    const limit = Number(req.query.limit) || 10;
+    const skip = (page - 1) * limit;
+
+    if (!userId || !teamId) {
+      return next(
+        new ErrorHandler(400, "Unauthorized or missing team/subdomain")
+      );
+    }
+
+    const drafts = await prisma.post.findMany({
+      where: {
+        authorId: userId,
+        teamId,
+        published: false,
+      },
+      select: {
+        id: true,
+        title: true,
+        slug: true,
+        image: true,
+        excerpt: true,
+        createdAt: true,
+        updatedAt: true,
+        _count: {
+          select: { comments: true, likes: true },
+        },
+      },
+      skip,
+      take: limit,
+      orderBy: { updatedAt: "desc" },
+    });
+
+    const total = await prisma.post.count({
+      where: { authorId: userId, teamId, published: false },
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "My drafts fetched successfully",
+      drafts,
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      },
+    });
+  }
+);
+
+export const PublishDraft = TryCatch(
+  async (req: Request, res: Response, next: NextFunction) => {
+    const slug = req.params.slug as string;
+    const userId = req.user?.id;
+    const teamId = req.teamId;
+
+    if (!slug || !userId || !teamId) {
+      return next(new ErrorHandler(400, "Slug is required"));
+    }
+
+    const post = await prisma.post.findFirst({
+      where: { slug, teamId },
+    });
+
+    if (!post) {
+      return next(new ErrorHandler(404, "Draft not found"));
+    }
+
+    if (post.authorId !== userId && req.role !== "ADMIN") {
+      return next(new ErrorHandler(403, "Not authorized"));
+    }
+
+    const updatedPost = await prisma.post.update({
+      where: { id: post.id },
+      data: {
+        published: true,
+        publishedAt: new Date(),
+      },
+    });
+
+    res.status(200).json({
+      success: true,
+      message: "Draft published successfully",
+      data: updatedPost,
+    });
+  }
+);
+
 export const DeleteMyPost = TryCatch(
   async (req: Request, res: Response, next: NextFunction) => {
     const slug = req.params.slug as string;
     const userId = req.user?.id;
     const teamId = req.teamId;
-    // const role = req.user?.; // e.g., admin, editor, member
 
-    // Ensure slug exists
     if (!slug) {
       return next(new ErrorHandler(400, "Slug is required"));
     }
 
-    // Find post
     const post = await prisma.post.findFirst({
       where: {
-        slug: slug as string,
+        slug,
         teamId: teamId!,
       },
     });
@@ -643,15 +889,19 @@ export const DeleteMyPost = TryCatch(
       return next(new ErrorHandler(404, "Post not found in your team"));
     }
 
-    // Authorization: Only owner or admin can delete
-    // if (post.authorId !== userId && role !== "ADMIN") {
-    if (post.authorId !== userId) {
+    if (post.authorId !== userId && req.role !== "ADMIN") {
       return next(new ErrorHandler(403, "Not authorized to delete this post"));
     }
 
-    // Delete post
-    await prisma.post.delete({
-      where: { id: post.id },
+    await prisma.$transaction(async (tx) => {
+      await tx.postOnTag.deleteMany({ where: { postId: post.id } });
+      await tx.like.deleteMany({ where: { postId: post.id } });
+      await tx.bookmark.deleteMany({ where: { postId: post.id } });
+      await tx.comment.deleteMany({
+        where: { postId: post.id, parentId: { not: null } },
+      });
+      await tx.comment.deleteMany({ where: { postId: post.id } });
+      await tx.post.delete({ where: { id: post.id } });
     });
 
     return res.status(200).json({
@@ -661,10 +911,12 @@ export const DeleteMyPost = TryCatch(
   }
 );
 
+// ──────────────── AWS S3 Presigned Upload ────────────────
 export const PresignedUrl = TryCatch(
-  async (req: Request, res: Response, next: NextFunction) => {
-    const { filetype } = req.body;
-    const filename = `${req.subdomain}/${Date.now()}.${filetype}`;
+  async (req: Request, res: Response, _next: NextFunction) => {
+    const { filetype } = req.body as { filetype?: string };
+    const ext = filetype || "png";
+    const filename = `${req.subdomain}/${Date.now()}.${ext}`;
     const url = await CreatePresignedUrl(filename);
     res.status(200).json({
       success: true,
@@ -674,8 +926,7 @@ export const PresignedUrl = TryCatch(
   }
 );
 
-// ─── DynamoDB Analytics Endpoints ─────────────────────────
-
+// ──────────────── AWS DynamoDB Analytics Endpoints ────────────────
 export const GetPostViewAnalytics = TryCatch(
   async (req: Request, res: Response, next: NextFunction) => {
     const postId = req.params.postId as string;
@@ -684,7 +935,7 @@ export const GetPostViewAnalytics = TryCatch(
       return next(new ErrorHandler(400, "Post ID is required"));
     }
 
-    const analytics = await getPostAnalytics(postId as string);
+    const analytics = await getPostAnalytics(postId);
 
     res.json({
       success: true,
@@ -699,7 +950,7 @@ export const GetTeamViewAnalytics = TryCatch(
     const subDomain = req.params.subDomain as string;
 
     const team = await prisma.team.findUnique({
-      where: { subdomain: subDomain as string },
+      where: { subdomain: subDomain },
       select: { id: true },
     });
 
@@ -715,35 +966,133 @@ export const GetTeamViewAnalytics = TryCatch(
   }
 );
 
-export const toggleBookmark = TryCatch(async (req, res) => {
-  const { postId } = req.body;
-  const { user } = req;
+// ──────────────── Bookmarks & Likes ────────────────
+export const toggleBookmark = TryCatch(async (req, res, next) => {
+  const { postId } = req.body as { postId?: string };
+  const user = req.user;
 
-  // Check if bookmark exists
+  if (!user || !postId) {
+    return next(new ErrorHandler(400, "User and postId are required"));
+  }
+
   const existing = await prisma.bookmark.findUnique({
     where: {
-      userId_postId: { userId: user!.id, postId },
+      userId_postId: { userId: user.id, postId },
     },
   });
 
   if (existing) {
-    // Remove bookmark
     await prisma.bookmark.delete({
       where: {
-        userId_postId: { userId: user!.id, postId },
+        userId_postId: { userId: user.id, postId },
       },
     });
 
     return res.json({ bookmarked: false, message: "Bookmark removed" });
   }
 
-  // Create bookmark
   await prisma.bookmark.create({
     data: {
-      userId: user!.id,
+      userId: user.id,
       postId,
     },
   });
 
   return res.json({ bookmarked: true, message: "Bookmarked" });
 });
+
+export const toggleLike = TryCatch(async (req, res, next) => {
+  const { postId } = req.body as { postId?: string };
+  const user = req.user;
+
+  if (!user || !postId) {
+    return next(new ErrorHandler(400, "User and postId are required"));
+  }
+
+  const existing = await prisma.like.findUnique({
+    where: {
+      userId_postId: { userId: user.id, postId },
+    },
+  });
+
+  if (existing) {
+    await prisma.like.delete({
+      where: {
+        userId_postId: { userId: user.id, postId },
+      },
+    });
+
+    return res.json({ liked: false, message: "Like removed" });
+  }
+
+  await prisma.like.create({
+    data: {
+      userId: user.id,
+      postId,
+    },
+  });
+
+  return res.json({ liked: true, message: "Liked" });
+});
+
+export const GetBookmarks = TryCatch(
+  async (req: Request, res: Response, next: NextFunction) => {
+    const userId = req.user?.id;
+    const teamId = req.teamId;
+    if (!userId || !teamId) {
+      return next(new ErrorHandler(401, "Unauthorized"));
+    }
+
+    const page = Number(req.query.page) || 1;
+    const limit = Number(req.query.limit) || 10;
+    const skip = (page - 1) * limit;
+
+    const where = {
+      userId,
+      post: { teamId, published: true },
+    };
+
+    const [bookmarks, total] = await Promise.all([
+      prisma.bookmark.findMany({
+        where,
+        include: {
+          post: {
+            select: {
+              id: true,
+              title: true,
+              slug: true,
+              image: true,
+              excerpt: true,
+              createdAt: true,
+              author: { select: { fullName: true, image: true } },
+              tags: { select: { tag: { select: { name: true } } } },
+            },
+          },
+        },
+        skip,
+        take: limit,
+        orderBy: { createdAt: "desc" },
+      }),
+      prisma.bookmark.count({ where }),
+    ]);
+
+    res.status(200).json({
+      success: true,
+      bookmarks: bookmarks.map((b) => ({
+        id: b.id,
+        postId: b.postId,
+        createdAt: b.createdAt,
+        post: {
+          ...b.post,
+          tags: b.post.tags.map((t) => t.tag.name),
+        },
+      })),
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      },
+    });
+  }
+);

@@ -2,7 +2,7 @@ name: Build and Deploy Frontend to EC2
 
 on:
   push:
-    branches: ["main"]
+    branches: ["aws-deploy"]
     paths:
       - "client/**"
 
@@ -11,7 +11,9 @@ env:
   EC2_USER: ubuntu
   DEPLOY_PATH: /hello/
   VITE_BACKEND_URL: https://api.sunilspace.me
-  VITE_API_URL : https://api.sunilspace.me/api
+  VITE_API_URL: https://api.sunilspace.me/api
+  VITE_BASE_DOMAIN: sunilspace.me
+  VITE_S3_BASE_URL: https://blogapp0x.s3.us-east-1.amazonaws.com
 
 jobs:
   deploy:
@@ -19,12 +21,12 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
       - name: Setup NodeJS
-        uses: actions/setup-node@v3
+        uses: actions/setup-node@v4
         with:
-          node-version: 18
+          node-version: 20
 
       - name: Test SSH Connection
         uses: appleboy/ssh-action@v0.1.8
@@ -43,9 +45,16 @@ jobs:
       - name: Install deps & build
         run: |
           cd client
-          pnpm install
-          echo "VITE_API_URL=${{ env.VITE_API_URL }}" >> .env.production
-          echo "VITE_BACKEND_URL=${{ env.VITE_BACKEND_URL }}" >> .env.production
+          pnpm install --frozen-lockfile
+          printf '%s\n' \
+            "VITE_API_URL=${{ env.VITE_API_URL }}" \
+            "VITE_BACKEND_URL=${{ env.VITE_BACKEND_URL }}" \
+            "VITE_BASE_DOMAIN=${{ env.VITE_BASE_DOMAIN }}" \
+            "VITE_S3_BASE_URL=${{ env.VITE_S3_BASE_URL }}" \
+            > .env.production
+          if [ -n "${{ secrets.VITE_STRIPE_PUBLIC_KEY }}" ]; then
+            echo "VITE_STRIPE_PUBLIC_KEY=${{ secrets.VITE_STRIPE_PUBLIC_KEY }}" >> .env.production
+          fi
           pnpm run build
 
       - name: SSH - Clean target dir

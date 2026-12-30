@@ -11,17 +11,18 @@ import { Textarea } from "@/components/ui/textarea";
 
 import {
   ArrowLeft,
-  Bookmark,
   ChevronDown,
   ChevronUp,
   Clock,
+  Eye,
   Facebook,
   Heart,
   Link2,
   Share2,
+  Trash2,
   Twitter
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { Link, useParams } from "react-router-dom";
 import remarkBreaks from "remark-breaks";
@@ -29,12 +30,15 @@ import { toast } from "sonner";
 import {
   useCreateCommentReplyMutation,
   useCreatePostCommentMutation,
+  useDeleteCommentMutation,
   useGetPostCommentsQuery,
   useGetSinglePostQuery,
-  useLazyGetCommentRepliesQuery
+  useLazyGetCommentRepliesQuery,
+  useLikePostMutation,
 } from "../../state/api/postApi";
 import { useAppSelector } from "../../state/hook";
 import BookmarkButton from "@/components/custom/BookmarkButton";
+import { getImageUrl } from "@/lib/utils";
 
 // Mock data for demonstration
 
@@ -89,9 +93,41 @@ export default function PublicPostViewPage() {
       }
     );
 
-    const [createPostComment, { isLoading: isCreatingComment ,isError: isCreatingCommentError}] = useCreatePostCommentMutation();
-    const [createCommentReply, { isLoading: isCreatingReply ,isError: isCreatingReplyError}] = useCreateCommentReplyMutation();
-    const [fetchReplies, { data: repliesData,isLoading: isFetchingReplies }] = useLazyGetCommentRepliesQuery();
+    const [createPostComment, { isLoading: isCreatingComment }] = useCreatePostCommentMutation();
+    const [createCommentReply, { isLoading: isCreatingReply }] = useCreateCommentReplyMutation();
+    const [fetchReplies, { data: repliesData }] = useLazyGetCommentRepliesQuery();
+    const [likePost, { isLoading: isLiking }] = useLikePostMutation();
+    const [deleteComment] = useDeleteCommentMutation();
+
+  useEffect(() => {
+    if (postData) {
+      setIsLiked(Boolean(postData.isLiked));
+    }
+  }, [postData?.isLiked]);
+
+  const handleLike = async () => {
+    if (!postData?.id) return;
+    if (!user) {
+      toast.error("Please log in to like posts.");
+      return;
+    }
+    try {
+      const res = await likePost({ postId: postData.id, slug: postData.slug }).unwrap();
+      setIsLiked(res.liked);
+    } catch {
+      toast.error("Failed to update like");
+    }
+  };
+
+  const handleDeleteComment = async (commentId: string) => {
+    if (!postData?.id) return;
+    try {
+      await deleteComment({ commentId, postId: postData.id }).unwrap();
+      toast.success("Comment deleted");
+    } catch {
+      toast.error("Failed to delete comment");
+    }
+  };
 
   const { comments, pagination } = commentsData ?? {};
   const handleShare = (platform: string) => {
@@ -262,29 +298,43 @@ const toggleReplies = async (commentId: string) => {
                 </Avatar>
                 <div>
                   <p className="font-medium">{postData?.author.fullName}</p>
-                  <div className="flex items-center text-sm text-muted-foreground">
-                    <Clock className="mr-1 h-3 w-3" />
-                    {postData?.readTime} •{" "}
-                    {postData?.publishedAt
-                      ? new Date(postData.publishedAt).toLocaleDateString()
-                      : "Unpublished"}
+                  <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <span className="flex items-center">
+                      <Clock className="mr-1 h-3 w-3" />
+                      {postData?.readTime}
+                    </span>
+                    <span>•</span>
+                    <span>
+                      {postData?.publishedAt
+                        ? new Date(postData.publishedAt).toLocaleDateString()
+                        : "Unpublished"}
+                    </span>
+                    <span>•</span>
+                    <span className="flex items-center">
+                      <Eye className="mr-1 h-3 w-3" />
+                      {postData?.viewCount ?? 0} views
+                    </span>
                   </div>
                 </div>
               </div>
 
               <div className="flex items-center space-x-2">
                 <Button
-                  variant={postData?.isLiked ? "default" : "outline"}
+                  variant={isLiked ? "default" : "outline"}
                   size="sm"
-                  onClick={() => setIsLiked(!isLiked)}
+                  disabled={isLiking}
+                  onClick={handleLike}
                 >
                   <Heart
                     className={`mr-2 h-4 w-4 ${isLiked ? "fill-current" : ""}`}
                   />
-                  {Number(postData?.likeCount) + (isLiked ? 1 : 0)}
-                </Button>``
+                  {Number(postData?.likeCount ?? 0)}
+                </Button>
 
-                <BookmarkButton postId={postData?.id} isMarked={false} />
+                <BookmarkButton
+                  postId={postData?.id}
+                  isMarked={Boolean(postData?.isBookmarked)}
+                />
 
                 <div className="relative">
                   <Button
@@ -331,8 +381,7 @@ const toggleReplies = async (commentId: string) => {
           {postData?.image && (
             <div className="aspect-video relative overflow-hidden rounded-lg mb-8">
               <img
-                // src={`https://d1egxlljzt31im.cloudfront.net/${postData.image}`}
-                src={`https://blogapp0x.s3.us-east-1.amazonaws.com/${postData.image}`}
+                src={getImageUrl(postData.image)}
                 alt={postData.title}
                 className="w-full h-full object-cover"
               />
@@ -390,11 +439,23 @@ const toggleReplies = async (commentId: string) => {
 
                   {/* Comment Body */}
                   <div className="flex-1">
-                    <div className="flex items-center space-x-2 mb-1 flex-wrap">
-                      <p className="font-medium">{comment.author.fullName}</p>
-                      <p className="text-sm text-muted-foreground">
-                        {new Date(comment.createdAt).toLocaleDateString()}
-                      </p>
+                    <div className="flex items-center justify-between mb-1">
+                      <div className="flex items-center space-x-2 flex-wrap">
+                        <p className="font-medium">{comment.author.fullName}</p>
+                        <p className="text-sm text-muted-foreground">
+                          {new Date(comment.createdAt).toLocaleDateString()}
+                        </p>
+                      </div>
+                      {user && (user.id === comment.author.id || user.role === "ADMIN") && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleDeleteComment(comment.id)}
+                          className="text-destructive hover:text-destructive h-7 px-2"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
                     </div>
 
                     <p className="text-muted-foreground mb-2">

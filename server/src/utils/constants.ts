@@ -98,7 +98,7 @@ export const welcomeEmailTemplate = (
     <div class="footer">
       <p>
         This email was sent to <a href="mailto:${userEmail}">${userEmail}</a>.<br/>
-        © 2025 TeamLog. All rights reserved.
+        © 2025 TeamBlog. All rights reserved.
       </p>
     </div>
   </div>
@@ -210,7 +210,7 @@ export const userInviteTemplate = (
         Need help? Contact us at
         <a href="mailto:support@yourdomain.com">support@yourdomain.com</a>
       </p>
-      <p>© 2025 TeamLog. All Rights Reserved.</p>
+      <p>© 2025 TeamBlog. All Rights Reserved.</p>
     </div>
   </div>
 </body>
@@ -300,7 +300,7 @@ export const teamMemberWelcomeTemplate = (
 
   <div class="footer">
     <p>Welcome to the team!</p>
-    <p>— TeamLog Team</p>
+    <p>— TeamBlog Team</p>
   </div>
 
 </div>

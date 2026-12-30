@@ -89,7 +89,8 @@ model Team {
   members     TeamMember[]
   invites     Invite[]
 
-  posts Post[]
+  posts        Post[]
+  subscription Subscription?
 
   @@index([ownerId])
   @@index([subdomain])
@@ -219,5 +220,44 @@ model Bookmark {
   post Post @relation(fields: [postId], references: [id])
 
   @@unique([userId, postId]) // prevent multiple bookmarks
+}
+
+// ──────────────────────────── Payment / Subscription ────────────────────────────
+
+enum PlanType {
+  FREE
+  PRO
+  ENTERPRISE
+}
+
+model Plan {
+  id             String   @id @default(cuid())
+  name           String   @unique // "Free", "Pro", "Enterprise"
+  type           PlanType @unique
+  priceMonthly   Int      @default(0) // in cents (e.g., 999 = $9.99)
+  stripePriceId  String?  @unique // Stripe Price ID for checkout
+  maxMembers     Int      @default(3)
+  maxPosts       Int      @default(50)
+  storageLimitMb Int      @default(100)
+  features       String[] // e.g. ["custom_domain", "analytics"]
+  createdAt      DateTime @default(now())
+
+  subscriptions Subscription[]
+}
+
+model Subscription {
+  id                   String    @id @default(cuid())
+  teamId               String    @unique
+  planId               String
+  status               String    @default("active") // active, cancelled, past_due
+  stripeSubscriptionId String?   @unique
+  stripeCustomerId     String?
+  currentPeriodEnd     DateTime?
+  cancelAtPeriodEnd    Boolean   @default(false)
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  team Team @relation(fields: [teamId], references: [id])
+  plan Plan @relation(fields: [planId], references: [id])
 }
 

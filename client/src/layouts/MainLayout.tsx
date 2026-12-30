@@ -32,10 +32,8 @@ import { cn } from "../lib/utils";
 
 const navigation = [
   { name: "Home", to: "dashboard", icon: Home },
-  // { name: "Posts", to: "posts", icon: FileText },
   { name: "Team", to: "team", icon: Users },
-  // { name: "Analytics", to: "analytics", icon: BarChart3 },
-  // { name: "Settings", to: "settings", icon: Settings },
+  { name: "Settings", to: "settings", icon: Settings },
 ];
 
 export default function MainLayout() {
@@ -50,7 +48,7 @@ export default function MainLayout() {
           <div className="h-8 w-8 rounded-lg bg-primary flex items-center justify-center">
             <FileText className="h-5 w-5 text-primary-foreground" />
           </div>
-          <span className="text-xl font-bold">TeamLog</span>
+          <span className="text-xl font-bold">TeamBlog</span>
         </Link>
       </div>
       <nav className="flex-1 space-y-1 px-3">

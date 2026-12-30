@@ -1,14 +1,20 @@
 import { SQSClient, SendMessageCommand } from "@aws-sdk/client-sqs";
 
-const sqs = new SQSClient({
-  region: process.env.AWS_REGION!,
-  credentials: {
-    accessKeyId: process.env.AWS_ACCESS_KEY!,
-    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY!,
-  },
-});
+const queueUrl = process.env.SQS_QUEUE_URL;
+const awsRegion = process.env.AWS_REGION;
+const awsAccessKey = process.env.AWS_ACCESS_KEY;
+const awsSecretKey = process.env.AWS_SECRET_ACCESS_KEY;
 
-const queueUrl = process.env.SQS_QUEUE_URL!;
+const sqs =
+  awsRegion && awsAccessKey && awsSecretKey
+    ? new SQSClient({
+        region: awsRegion,
+        credentials: {
+          accessKeyId: awsAccessKey,
+          secretAccessKey: awsSecretKey,
+        },
+      })
+    : null;
 
 export interface EmailJob {
   to: string;
@@ -17,6 +23,11 @@ export interface EmailJob {
 }
 
 export const sendEmailJob = async (data: EmailJob) => {
+  if (!sqs || !queueUrl) {
+    console.warn("⚠️ Skipping email enqueue: SQS is not configured");
+    return null;
+  }
+
   try {
     const messageBody = JSON.stringify({
       to: data.to,
@@ -42,10 +53,3 @@ export const sendEmailJob = async (data: EmailJob) => {
     throw error;
   }
 };
-
-
-
-
-
-
-
